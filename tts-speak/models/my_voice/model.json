@@ -1,0 +1,8 @@
+{
+  "engine": "gptsovits",
+  "engine_repo": "../../../tts-train/engines/GPT-SoVITS",
+  "language": "ko",
+  "ref_audio": "ref.wav",
+  "ref_text": "안녕하세요. 안녕하세요. 안녕하세요. 바이 바이.",
+  "device": "cpu"
+}

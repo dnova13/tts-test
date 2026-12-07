@@ -1,0 +1,9 @@
+# 실행 앱 기본 (재생, 저장)
+numpy
+sounddevice
+# 화면 앱 (gui.py)
+PySide6-Essentials
+
+# 엔진은 쓸 것만 따로 설치한다 (README 참고)
+# - melo: pip install -e ../tts-train/engines/MeloTTS && python -m unidic download
+# - gptsovits: GPT-SoVITS 폴더의 requirements 설치

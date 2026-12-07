@@ -1,0 +1,10 @@
+{
+  "engine": "gptsovits",
+  "engine_repo": "../../../tts-train/engines/GPT-SoVITS",
+  "language": "ko",
+  "gpt": "nishow-e15.ckpt",
+  "sovits": "nishow_e8_s800.pth",
+  "ref_audio": "ref.wav",
+  "ref_text": "오늘 그, 그거 한다고 해도, 그건 뇌절은 내가 알아서 커트할 거니까 걱정하지 마세요. 나는 내 얘기가 더 중요해.",
+  "device": "cpu"
+}
