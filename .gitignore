@@ -1,0 +1,30 @@
+# 가상환경, 파이썬 캐시
+.venv*/
+venv/
+__pycache__/
+*.pyc
+
+# 맥·윈도우 잡파일
+.DS_Store
+Thumbs.db
+
+# 받아 온 학습 엔진 코드와 사전 학습 모델 (수 GB, setup_engines.py로 다시 받음)
+tts-train/engines/
+
+# 학습 데이터 정리 결과, 학습 중간물
+tts-train/output/
+
+# 녹음 데이터 (개인 목소리). 예시 목록만 올린다
+tts-train/data/*
+!tts-train/data/metadata.csv
+
+# 실행 앱이 만든 소리
+tts-speak/out/
+
+# 모델 가중치와 녹음 파일 (크고 개인 목소리). model.json만 올린다
+*.pth
+*.ckpt
+*.onnx
+*.wav
+*.m4a
+*.mp3
