@@ -1,0 +1,33 @@
+# 학습 도구 설정 (맥·윈도우 공통). 경로는 이 파일 기준 상대 경로.
+
+[data]
+# 원본 녹음 목록: "파일이름|문장" 한 줄에 하나
+metadata = "data/metadata.csv"
+# 원본 녹음 폴더 (wav)
+wavs = "data/wavs"
+# 화자 이름 (학습 목록에 들어감)
+speaker = "myvoice"
+
+[output]
+# 엔진별로 정리된 학습 데이터가 여기 생김
+dir = "output"
+
+[engines]
+# 학습 코드를 받아 둘 폴더
+dir = "engines"
+
+[engines.gptsovits]
+repo = "https://github.com/RVC-Boss/GPT-SoVITS.git"
+folder = "GPT-SoVITS"
+# GPT-SoVITS 언어 코드
+language = "ko"
+# 학습용 샘플레이트 (GPT-SoVITS가 내부에서 32000으로 맞춤)
+sample_rate = 32000
+
+[engines.melo]
+repo = "https://github.com/myshell-ai/MeloTTS.git"
+folder = "MeloTTS"
+# MeloTTS 언어 코드
+language = "KR"
+# MeloTTS 학습 문서 권장값
+sample_rate = 44100
