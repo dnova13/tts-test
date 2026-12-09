@@ -86,6 +86,7 @@ python prepare_data.py            # 두 엔진 모두 정리
   - 맥 CPU에서 6초 데이터로 SoVITS 8회 + GPT 15회가 몇 분 걸렸다 (2026-12-08).
   - 윈도우 RTX 5070 Laptop에서 1분 데이터로 전체 4분 안쪽 (2026-12-09). GPT 학습은 `gptsovits_s1_single.py`를 거쳐 GPU 1개로 돈다.
   - WebUI로 해도 된다: 학습 목록 `output/gptsovits/<이름>/train.list`, 오디오 폴더 `output/gptsovits/<이름>/wavs`.
+  - 화면으로 하려면 실행 앱 `gui.py`의 **학습 탭**을 쓴다 (같은 두 명령을 돌림). `tts-speak/README.md` 참고.
 - **MeloTTS**: 공식 학습 문서를 따른다. `output/melo/metadata.list`로 `preprocess_text.py`를 돌린 뒤 `train.sh`로 학습한다.
 
 ### 5. 모델 폴더로 내보내기

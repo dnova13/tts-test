@@ -79,7 +79,11 @@
 - **학습 결과 (sonyshow, 11조각 57.7초, v2, batch 4, 반정밀도)**
   - 1A~1C 준비 약 45초, SoVITS 8회 약 2분, GPT 15회 약 50초. 합계 4분 안쪽.
   - GPU 메모리: GPT 학습이 약 3.8GB (다른 프로그램 2.3GB 포함 최대 6.2GB / 8GB). SoVITS 학습은 아직 안 잼.
-- **실행 앱 (sonyshow_win)**: speak.py로 읽기·재생·wav 저장 됨. system 엔진과 gui.py는 아직 안 해 봄.
+- **실행 앱 (sonyshow_win)**: speak.py로 읽기·재생·wav 저장 됨. system 엔진은 아직 안 해 봄.
+  - **gui.py 읽기가 무한 로딩**: QThread 작업자에 시그널로 load/speak 슬롯을 부르면, 읽기에서 GIL 교착(torchcodec 텐서 정리 중)이 났다. torchcodec을 빼니 힙 손상(0xc0000374)으로 바뀌었다. 같은 일을 한 Python 스레드(QThread.run 포함)에서 이어서 하면 문제없었다. PySide6가 슬롯마다 Python 스레드 상태를 새로 만드는 것과 torch가 부딪히는 것으로 추정한다.
+    - 해결: 작업 스레드를 `threading.Thread` 하나 + 큐로 바꿈 (스택 64MB는 `threading.stack_size`로 유지). 시그널은 결과 알림에만 쓴다.
+    - 덤으로 GPT-SoVITS 엔진의 `torchaudio.load`를 soundfile로 바꿈 → 실행 앱은 ffmpeg 없이 돈다.
+  - 맥에서도 위 방식으로 다시 확인해야 한다 (스택 64MB를 threading으로 옮김).
   - CPU: 불러오기 10.6초, RTF 0.80~0.82 (맥 0.27보다 느림).
   - **GPU(cuda, fp32)는 RTF 7~13으로 CPU보다 10배 느리다.** GPU 메모리 약 6GB 사용. 8GB에서 넘쳐 시스템 메모리로 밀리는 것으로 추정. 원인 미확인.
 

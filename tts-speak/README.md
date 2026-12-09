@@ -62,11 +62,20 @@ python gui.py                            # 모델은 화면에서 고름
 python gui.py nishow_trained             # 이 모델을 바로 불러옴
 ```
 
-- 모델 고르기 → 불러오기 → 글 입력 → 읽기(Ctrl+Enter, 맥 ⌘+Enter). 멈춤은 Esc.
+- **읽기 탭**: 모델 고르기 → 불러오기 → 글 입력 → 읽기(Ctrl+Enter, 맥 ⌘+Enter). 멈춤은 Esc.
+- **학습 탭** (`.venv-gptsovits`에서만): `tts-train/data/<이름>/`(metadata.csv + wavs/)을 고르고 학습 시작.
+  - 데이터 정리(`prepare_data.py`) → 학습·내보내기(`train_gptsovits.py`)를 차례로 돌리고 기록 창에 보여 준다. CLI와 같은 코드다.
+  - 학습 횟수(SoVITS·GPT), batch, 기본 모델 버전을 고를 수 있다. 끝나면 읽기 탭 목록에 새 모델이 들어간다.
+  - 이미 있는 모델 이름은 시작 전에 막는다. 같은 녹음 폴더의 이전 학습 기록이 있으면 물어보고 `_to_delete/`로 옮긴 뒤 처음부터 학습한다.
+  - 멈춤은 아래에서 도는 GPT-SoVITS 학습 프로세스까지 끝낸다.
+  - 언어는 아직 한국어(`ko`)만 된다.
 - 속도(0.5~2배), "wav로 저장"(→ `out/gui/`), 아래 기록 창에 생성 시간·RTF가 나온다.
 - 모델 엔진에 맞는 가상환경에서 실행한다. 다른 엔진 모델을 고르면 불러오기 오류가 기록 창에 나온다.
 - PySide6(Qt)를 쓴다: `pip install PySide6-Essentials`. pyenv Python에는 tkinter가 없어서 Qt로 했다.
-- 맥에서 QThread 기본 스택(512KB)으로 모델을 불러오면 SIGBUS로 죽어서 64MB로 늘려 두었다.
+- 작업 스레드는 계속 살아 있는 Python 스레드 하나(스택 64MB)이고, 화면은 큐로 일을 넘긴다.
+  - 맥: 기본 스택(512KB)으로 모델을 불러오면 SIGBUS로 죽어서 64MB로 늘렸다.
+  - 윈도우: QThread에 시그널로 슬롯을 부르는 방식은 읽기에서 무한 로딩(GIL 교착)이나 힙 손상으로 죽었다 (2026-12-09). 그래서 이 방식을 쓴다.
+- GPT-SoVITS 엔진은 참고 음성을 torchcodec(ffmpeg) 대신 soundfile로 읽는다. 그래서 실행 앱은 ffmpeg가 없어도 된다 (학습 도구는 여전히 필요).
 
 ## 터미널 앱 실행
 
@@ -124,7 +133,8 @@ models/<이름>/
 | 파일 | 하는 일 |
 |---|---|
 | `speak.py` | 터미널 앱: 입력 → 엔진 → 재생, 시간 표시, 저장 |
-| `gui.py` | 화면 앱 (PySide6). 무거운 일은 작업 스레드에서 |
+| `gui.py` | 화면 앱 (PySide6). 읽기·학습 탭. 무거운 일은 작업 스레드에서 |
+| `train_tab.py` | 화면 앱의 학습 탭. 학습 도구 명령을 QProcess로 차례로 돌림 |
 | `audio.py` | 재생·멈춤·wav 저장 (두 앱이 같이 씀) |
 | `engines/__init__.py` | `model.json`의 engine으로 엔진 고르기 (쓸 때만 불러옴) |
 | `engines/base.py` | 엔진 공통 모양 (`speak(text) → Audio 또는 None`) |

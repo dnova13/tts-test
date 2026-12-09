@@ -1,11 +1,15 @@
 """화면 앱: 글을 입력하면 고른 목소리로 읽는다 (PySide6, 맥·윈도우 공통).
 
+탭:
+  읽기  모델을 불러와 글을 읽는다
+  학습  tts-train/data/<이름>/ 녹음으로 GPT-SoVITS를 학습하고 모델 폴더로 내보낸다 (train_tab.py)
+
 사용:
   python gui.py                   # 모델은 화면에서 고름
   python gui.py nishow_trained    # 이 모델을 바로 불러옴
 
 모델의 엔진에 맞는 가상환경에서 실행한다 (GPT-SoVITS는 .venv-gptsovits, MeloTTS는 .venv-melo).
-다른 엔진의 모델을 고르면 불러오기 오류가 화면에 나온다.
+다른 엔진의 모델을 고르면 불러오기 오류가 화면에 나온다. 학습 탭은 .venv-gptsovits에서만 된다.
 
 조작:
   Ctrl+Enter (맥 ⌘+Enter)  읽기
@@ -14,14 +18,16 @@
 
 from __future__ import annotations
 
+import queue
 import sys
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot  # noqa: E402
+from PySide6.QtCore import QObject, Qt, Signal, Slot  # noqa: E402
 from PySide6.QtGui import QKeySequence, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -31,8 +37,10 @@ from PySide6.QtWidgets import (  # noqa: E402
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -40,12 +48,21 @@ from PySide6.QtWidgets import (  # noqa: E402
 import audio as audio_io  # noqa: E402
 from engines import Engine, load_engine  # noqa: E402
 from speak import MODELS, model_names  # noqa: E402
+from train_tab import TrainTab  # noqa: E402
 
 OUT_DIR = ROOT / "out" / "gui"
 
 
 class Worker(QObject):
-    """무거운 일(모델 불러오기, 소리 만들기, 재생)을 화면과 다른 스레드에서 한다."""
+    """무거운 일(모델 불러오기, 소리 만들기, 재생)을 화면과 다른 스레드에서 한다.
+
+    작업 스레드는 계속 살아 있는 Python 스레드 하나다. 화면은 submit()으로 일을 큐에 넣고,
+    결과는 시그널로 받는다 (다른 스레드에서 보낸 시그널은 Qt가 화면 스레드로 넘겨 준다).
+
+    QThread + 시그널로 슬롯을 부르는 방식은 쓰지 않는다. PySide6는 슬롯을 부를 때마다 Python 스레드
+    상태를 새로 만들었다 지우는데, 불러오기 때 만든 torch 객체를 다음 읽기에서 쓰면 윈도우에서
+    GIL 교착(무한 로딩)이나 힙 손상(0xc0000374)이 났다 (2026-12-09). 한 Python 스레드에서는 문제없다.
+    """
 
     loaded = Signal(str, float)          # 모델 이름, 걸린 초
     load_failed = Signal(str)            # 오류 문구
@@ -59,8 +76,31 @@ class Worker(QObject):
         self.engine: Engine | None = None
         self.count = 0
         self.stopped = False
+        self.jobs: queue.Queue = queue.Queue()
+        # 맥은 기본 스레드 스택(512KB)으로 PyTorch 모델을 불러오다 SIGBUS로 죽는다 → 64MB
+        old = threading.stack_size(64 * 1024 * 1024)
+        try:
+            self.thread = threading.Thread(target=self._loop, name="tts-worker", daemon=True)
+            self.thread.start()
+        finally:
+            threading.stack_size(old)
 
-    @Slot(str)
+    def _loop(self) -> None:
+        while True:
+            job = self.jobs.get()
+            if job is None:  # 끝내라는 표시
+                return
+            func, args = job
+            func(*args)
+
+    def submit(self, func, *args) -> None:
+        """화면 스레드에서 부른다. 작업 스레드가 순서대로 처리한다."""
+        self.jobs.put((func, args))
+
+    def shutdown(self, timeout: float = 3.0) -> None:
+        self.jobs.put(None)
+        self.thread.join(timeout)
+
     def load(self, name: str) -> None:
         self.engine = None  # 이전 모델을 놓는다 (메모리)
         started = time.perf_counter()
@@ -71,7 +111,6 @@ class Worker(QObject):
             return
         self.loaded.emit(name, time.perf_counter() - started)
 
-    @Slot(str, float, bool)
     def speak(self, text: str, speed: float, save: bool) -> None:
         self.stopped = False
         try:
@@ -109,18 +148,14 @@ class Worker(QObject):
 
 
 class Window(QMainWindow):
-    request_load = Signal(str)
-    request_speak = Signal(str, float, bool)
-
     def __init__(self, initial: str | None) -> None:
         super().__init__()
         self.setWindowTitle("tts-speak")
-        self.resize(640, 480)
+        self.resize(720, 600)
 
         # 위: 모델 고르기
         self.model_box = QComboBox()
-        for name, engine in model_names():
-            self.model_box.addItem(f"{name}  ({engine})", name)
+        self.fill_models()
         self.load_btn = QPushButton("불러오기")
         self.state = QLabel("모델을 고르고 불러오세요")
         top = QHBoxLayout()
@@ -161,25 +196,25 @@ class Window(QMainWindow):
         layout.addLayout(buttons)
         layout.addWidget(QLabel("기록"))
         layout.addWidget(self.log, 1)
-        central = QWidget()
-        central.setLayout(layout)
-        self.setCentralWidget(central)
+        speak_tab = QWidget()
+        speak_tab.setLayout(layout)
 
-        # 작업 스레드
-        self.thread = QThread(self)
-        # 맥의 QThread 기본 스택(512KB)으로는 PyTorch 모델을 불러오다 SIGBUS로 죽는다
-        self.thread.setStackSize(64 * 1024 * 1024)
+        # 탭: 읽기 / 학습
+        self.train_tab = TrainTab()
+        self.train_tab.trained.connect(self.on_trained)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(speak_tab, "읽기")
+        self.tabs.addTab(self.train_tab, "학습")
+        self.setCentralWidget(self.tabs)
+
+        # 작업 스레드 (Worker가 Python 스레드 하나를 띄운다)
         self.worker = Worker()
-        self.worker.moveToThread(self.thread)
-        self.request_load.connect(self.worker.load)
-        self.request_speak.connect(self.worker.speak)
         self.worker.loaded.connect(self.on_loaded)
         self.worker.load_failed.connect(self.on_load_failed)
         self.worker.status.connect(self.state.setText)
         self.worker.spoken.connect(self.log.appendPlainText)
         self.worker.failed.connect(lambda msg: self.log.appendPlainText(f"[오류] {msg}"))
         self.worker.finished.connect(self.on_finished)
-        self.thread.start()
 
         self.load_btn.clicked.connect(self.load_model)
         self.speak_btn.clicked.connect(self.speak)
@@ -196,6 +231,20 @@ class Window(QMainWindow):
                 self.model_box.setCurrentIndex(index)
                 self.load_model()
 
+    def fill_models(self) -> None:
+        self.model_box.clear()
+        for name, engine in model_names():
+            self.model_box.addItem(f"{name}  ({engine})", name)
+
+    @Slot(str)
+    def on_trained(self, name: str) -> None:
+        """학습 탭이 새 모델을 내보내면 목록을 다시 읽고 그 모델을 골라 둔다."""
+        current = self.model_box.currentData()
+        self.fill_models()
+        index = self.model_box.findData(name)
+        self.model_box.setCurrentIndex(index if index >= 0 else max(0, self.model_box.findData(current)))
+        self.log.appendPlainText(f"새 모델: {name} (불러오기를 누르세요)")
+
     def set_busy(self, busy: bool, ready: bool = True) -> None:
         self.model_box.setEnabled(not busy)
         self.load_btn.setEnabled(not busy)
@@ -205,7 +254,7 @@ class Window(QMainWindow):
         name = self.model_box.currentData()
         self.set_busy(True)
         self.state.setText(f"{name} 불러오는 중... (처음엔 오래 걸릴 수 있음)")
-        self.request_load.emit(name)
+        self.worker.submit(self.worker.load, name)
 
     @Slot(str, float)
     def on_loaded(self, name: str, took: float) -> None:
@@ -225,7 +274,7 @@ class Window(QMainWindow):
         if not text or not self.speak_btn.isEnabled():
             return
         self.set_busy(True)
-        self.request_speak.emit(text, self.speed.value(), self.save.isChecked())
+        self.worker.submit(self.worker.speak, text, self.speed.value(), self.save.isChecked())
 
     @Slot()
     def on_finished(self) -> None:
@@ -233,9 +282,14 @@ class Window(QMainWindow):
         self.set_busy(False)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 이름
+        if self.train_tab.is_running():
+            answer = QMessageBox.question(self, "학습 중", "학습이 돌고 있습니다. 멈추고 닫을까요?")
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.train_tab.stop()
         self.worker.stop()
-        self.thread.quit()
-        self.thread.wait(3000)
+        self.worker.shutdown()
         super().closeEvent(event)
 
 

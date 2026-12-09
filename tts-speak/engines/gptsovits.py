@@ -30,6 +30,20 @@ import sys
 from .base import Audio, Engine
 
 
+def _load_with_soundfile(path, *args, **kwargs):
+    """torchaudio.load 대신: wav를 soundfile로 읽어 같은 모양((채널, 샘플) float32, 샘플레이트)으로 돌려준다.
+
+    torchaudio 2.9+의 load는 torchcodec(ffmpeg)을 쓰는데, 윈도우에서 GUI 작업 스레드(QThread)로 부르면
+    torchcodec 연산이 돌려준 텐서를 정리하다 GIL 교착으로 멈춘다 (2026-12-09 확인, 화면 스레드까지 멈춤).
+    참고 음성은 wav라 ffmpeg가 필요 없다. 덤으로 실행 앱은 ffmpeg 없이도 돈다.
+    """
+    import soundfile as sf
+    import torch
+
+    data, sr = sf.read(str(path), dtype="float32", always_2d=True)  # (샘플, 채널)
+    return torch.from_numpy(data.T.copy()), sr
+
+
 class GptSovitsEngine(Engine):
     def __init__(self, model_dir, spec) -> None:
         super().__init__(model_dir, spec)
@@ -42,6 +56,10 @@ class GptSovitsEngine(Engine):
             if str(p) not in sys.path:
                 sys.path.insert(0, str(p))
         os.chdir(repo)
+
+        import torchaudio
+
+        torchaudio.load = _load_with_soundfile  # TTS.py가 참고 음성을 읽을 때 쓴다 (위 함수 설명)
 
         from TTS_infer_pack.TTS import TTS, TTS_Config  # type: ignore[import-not-found]
 
