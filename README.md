@@ -7,7 +7,7 @@
 - 학습은 윈도우(NVIDIA GPU)에서, 실행은 맥·윈도우 어디서나
 - AI 비서 앱(`ai-assistant-electron-vite`)에는 아직 붙이지 않는다
 
-작업할 때 고려할 사항은 [CLAUDE.md](CLAUDE.md)에 있다.
+작업할 때 고려할 사항은 [CLAUDE.md](CLAUDE.md)에 있다. 윈도우로 옮겨 이어 하는 방법은 [docs/windows-handoff.md](docs/windows-handoff.md).
 
 ---
 
