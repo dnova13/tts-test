@@ -12,6 +12,7 @@
 | `setup_engines.py` | GPT-SoVITS, MeloTTS 학습 코드를 `engines/`로 받기 |
 | `prepare_data.py` | 녹음 검사 → 엔진별 형식(모노, 샘플레이트, 학습 목록)으로 정리. `--voice 이름`이면 `data/<이름>/` 사용 |
 | `train_gptsovits.py` | GPT-SoVITS 학습 전 단계 + 실행 앱으로 내보내기 |
+| `gptsovits_s1_single.py` | 윈도우에서 GPT 학습을 GPU 1개로 돌리는 실행기 (`train_gptsovits.py`가 알아서 씀) |
 | `data/<이름>/metadata.csv` | 녹음 목록 `파일이름|문장` |
 | `data/<이름>/wavs/` | 원본 녹음 |
 | `output/<엔진>/<이름>/` | 정리된 학습 데이터 (`train.list` / `metadata.list` + `wavs/`) |
@@ -40,6 +41,8 @@ pwsh -F install.ps1 --Device CU128 --Source HF
 
 - 공식 README에 따르면 `ffmpeg.exe`, `ffprobe.exe`를 GPT-SoVITS 폴더에 두고 VS 재배포 패키지를 설치해야 한다.
 - 설치가 끝나면 그 환경에서 `python ..\..\check_env.py`로 GPU가 `cuda`로 잡히는지 확인한다.
+- conda가 없으면 install.ps1이 안 돈다. 그때는 venv에 단계를 직접 한다 (CLAUDE.md "윈도우" 절, 2026-12-09).
+- 윈도우에서는 한국어 발음 변환기 때문에 `pip install eunjeon`이 꼭 필요하다. 없으면 1A 단계가 조용히 실패한다.
 
 ### 2. MeloTTS 설치 (WSL2 먼저)
 
@@ -81,6 +84,7 @@ python prepare_data.py            # 두 엔진 모두 정리
   - `--only prepare|sovits|gpt|export`로 한 단계만, `--version v2Pro`로 기본 모델 버전 변경
   - **같은 이름으로 다시 학습할 때**: `engines/GPT-SoVITS/logs/<이름>/logs_s2_v2`, `logs_s1_v2`가 남아 있으면 이어서 학습하려 한다(이미 끝난 횟수면 건너뜀, GPT는 최신 PyTorch에서 불러오기 실패). 새로 하려면 그 폴더를 옆으로 옮긴다.
   - 맥 CPU에서 6초 데이터로 SoVITS 8회 + GPT 15회가 몇 분 걸렸다 (2026-12-08).
+  - 윈도우 RTX 5070 Laptop에서 1분 데이터로 전체 4분 안쪽 (2026-12-09). GPT 학습은 `gptsovits_s1_single.py`를 거쳐 GPU 1개로 돈다.
   - WebUI로 해도 된다: 학습 목록 `output/gptsovits/<이름>/train.list`, 오디오 폴더 `output/gptsovits/<이름>/wavs`.
 - **MeloTTS**: 공식 학습 문서를 따른다. `output/melo/metadata.list`로 `preprocess_text.py`를 돌린 뒤 `train.sh`로 학습한다.
 

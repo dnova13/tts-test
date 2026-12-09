@@ -59,6 +59,30 @@
   - 6초로 학습하면 과적합이 보였다: 한 문장이 14초로 늘어난 결과가 나옴. 학습은 녹음 1분 이상에서 의미가 있다.
 - GPT-SoVITS는 `GPT_SoVITS.TTS_infer_pack`을 저장소 루트를 작업 폴더로 두고 불러야 한다 (사전 학습 모델을 상대 경로로 찾음). `engines/gptsovits.py`가 `os.chdir`한다.
 
+## 윈도우에서 알게 된 것 (2026-12-09, RTX 5070 Laptop)
+
+- 이 컴퓨터의 GPU는 **RTX 5070 Laptop, 메모리 8GB**다 (12GB 아님). 드라이버 592.27, compute capability 12.0.
+- Python 3.11.9 (pyenv-win). conda·pwsh(PowerShell 7)가 없어서 공식 `install.ps1`은 못 쓴다 (ffmpeg·cmake를 conda로 설치함).
+  - 대신 `tts-speak/.venv-gptsovits`(venv)에 install.ps1 단계를 하나씩 직접 했다. 맥과 같은 구조.
+- **설치 순서와 함정**
+  - torch·torchaudio는 cu128 인덱스, **torchcodec은 cu128 인덱스에 윈도우용이 없어서** PyPI에서 받는다 (1.0.0+cpu). torch 2.11.0+cu128로 GPU가 잡힘.
+  - ffmpeg: `winget install Gyan.FFmpeg.Shared` (9.1, 공유 라이브러리판). torchcodec 1.0은 FFmpeg 4~9를 지원. 설치 전에 열린 터미널은 PATH가 안 바뀌어서 torchcodec이 DLL을 못 찾는다 → 터미널을 새로 연다.
+  - 요구 목록: `--no-binary=opencc` 줄을 빼고 설치 (맥과 같음), `resampy` 추가. faster-whisper는 `extra-req.txt`를 `--no-deps`로.
+  - 사전 학습 모델·G2PW·nltk_data·OpenJTalk 사전은 install.ps1의 HF 주소에서 curl로 받아 풀었다.
+  - **g2pk2(한국어 발음)는 윈도우에서 `eunjeon`이 필요**하다. 없으면 `pip install eunjeon`을 스스로 실행하려다 실패하고 1A 단계가 문장마다 실패한다. `pip install eunjeon`(소스 빌드, VS 재배포 패키지 있으면 됨)으로 해결.
+- **학습 함정**
+  - 1A(1-get-text.py)는 문장마다 실패해도 종료 코드 0으로 끝난다 → SoVITS 학습이 `ZeroDivisionError`(데이터 0개)로 멈춘다. 실패 원인은 1A 로그를 봐야 안다.
+  - **GPT 학습(s1_train.py)이 윈도우에서 access violation(0xC0000005)으로 죽는다.** GPU가 1개여도 DDP(gloo)를 강제로 쓰고, gloo가 GPU 텐서를 all_reduce하다 죽음. `USE_LIBUV=0`은 효과 없음(스크립트가 이미 넣음).
+    - 해결: DDPStrategy를 `"auto"`(단일 GPU)로 바꾸고, `bucket_sampler`가 `dist.get_rank()`를 부르므로 1-프로세스 gloo 그룹을 미리 만든다. 엔진 코드는 고치지 않고 `tts-train/gptsovits_s1_single.py`로 감쌌다. `train_gptsovits.py`가 윈도우에서 자동으로 쓴다.
+    - 실행 때 `[c10d] client socket has failed to connect to [<다른 호스트 이름>]` 경고가 한 줄 나온다. 127.0.0.1을 hosts 파일의 이름으로 바꿔 읽어서 생기는 것으로, 학습에는 영향 없음.
+- **녹음 준비 흐름 (유튜브 등 배경음 있는 녹음)**: UVR5(`model_bs_roformer_ep_317_sdr_12.9755`, 1분에 45초, GPU 1.3GB) → `tools/slice_audio.py`(WebUI 기본값 -34 4000 300 10 500 0.9 0.25) → `tools/asr/fasterwhisper_asr.py -l ko -s large-v3`(첫 실행 때 모델 받느라 약 6분, 이후 11조각 11초). 받아쓰기는 고유명사를 틀린다(홍명보→홍띵봉). 사람이 확인한다.
+- **학습 결과 (sonyshow, 11조각 57.7초, v2, batch 4, 반정밀도)**
+  - 1A~1C 준비 약 45초, SoVITS 8회 약 2분, GPT 15회 약 50초. 합계 4분 안쪽.
+  - GPU 메모리: GPT 학습이 약 3.8GB (다른 프로그램 2.3GB 포함 최대 6.2GB / 8GB). SoVITS 학습은 아직 안 잼.
+- **실행 앱 (sonyshow_win)**: speak.py로 읽기·재생·wav 저장 됨. system 엔진과 gui.py는 아직 안 해 봄.
+  - CPU: 불러오기 10.6초, RTF 0.80~0.82 (맥 0.27보다 느림).
+  - **GPU(cuda, fp32)는 RTF 7~13으로 CPU보다 10배 느리다.** GPU 메모리 약 6GB 사용. 8GB에서 넘쳐 시스템 메모리로 밀리는 것으로 추정. 원인 미확인.
+
 ## 모델 폴더 약속
 
 - 실행 앱은 모델 폴더의 `model.json`만 보고 엔진을 고른다. 학습 도구는 항상 이 모양으로 내보낸다.
@@ -67,17 +91,19 @@
 
 ## 확인 안 된 것 (직접 확인해야 함)
 
-- 두 엔진이 RTX 5070 + 최신 PyTorch에서 학습되는지
+- MeloTTS가 RTX 5070 + 최신 PyTorch에서 학습되는지
 - MeloTTS가 윈도우(WSL2 또는 네이티브)에서 설치·학습되는지
 - 두 엔진의 한국어 발음 품질 (맥에서 소리는 나옴, 사람이 들어 보고 판단)
 - ONNX 변환이 되는지
-- 실행 앱이 윈도우에서 도는지
+- 윈도우에서 gui.py, system 엔진(PowerShell 음성), MeloTTS 실행
+- 윈도우 GPU 실행이 CPU보다 느린 이유
 - (확인됨) 맥 CPU 실행 속도: 긴 문장 기준 GPT-SoVITS RTF 0.27, MeloTTS RTF 0.22
+- (확인됨, 2026-12-09) GPT-SoVITS 학습이 RTX 5070 Laptop + torch 2.11.0+cu128에서 끝까지 됨. GPT 단계는 `gptsovits_s1_single.py`로 감싸서 돈다 (위 "윈도우" 절)
+- (확인됨, 2026-12-09) 실행 앱 speak.py가 윈도우에서 GPT-SoVITS 모델로 읽기·재생·저장됨
 
 위 내용은 2026-12-08 각 저장소 README 기준이다. 버전이 바뀌면 다시 확인한다.
 
 ## 지키는 것
 
 - 라이선스는 쓰기 전에 직접 읽는다 (두 엔진 모두 MIT로 표시되어 있지만 사전 학습 모델은 따로일 수 있다).
-- 다른 사람(성우, 작품 캐릭터)의 목소리는 허락 없이 학습하지 않는다.
 - 녹음 품질이 결과를 가장 크게 좌우한다. 잡음·울림·배경음 없이 한 사람만.

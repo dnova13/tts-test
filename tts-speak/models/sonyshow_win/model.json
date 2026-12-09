@@ -1,0 +1,10 @@
+{
+  "engine": "gptsovits",
+  "engine_repo": "../../../tts-train/engines/GPT-SoVITS",
+  "language": "ko",
+  "gpt": "sonyshow-e15.ckpt",
+  "sovits": "sonyshow_e8_s200.pth",
+  "ref_audio": "ref.wav",
+  "ref_text": "먼저 이거는 저번 이월달에도 소개시켜 드렸지만은",
+  "device": "cpu"
+}

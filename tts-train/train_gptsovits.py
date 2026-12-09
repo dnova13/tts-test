@@ -41,6 +41,7 @@ PRETRAINED = {
 }
 STEPS = ("prepare", "sovits", "gpt", "export")
 SPEAK_MODELS = ROOT.parent / "tts-speak" / "models"
+S1_SINGLE = Path(__file__).resolve().parent / "gptsovits_s1_single.py"  # 윈도우 GPT 학습 실행기
 
 
 def cuda_available(python: str) -> bool:
@@ -133,7 +134,9 @@ def step_gpt(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path) -> None:
     data["output_dir"] = str(opt_dir / f"logs_s1_{a.version}")
     cfg_path = tmp / "tmp_s1.yaml"
     cfg_path.write_text(yaml.dump(data, default_flow_style=False), encoding="utf-8")
-    run(a.python, "GPT_SoVITS/s1_train.py", repo,
+    # 윈도우: s1_train.py가 GPU 1개에도 DDP(gloo)를 써서 죽는다 → 단일 GPU 실행기로 감싼다
+    script = str(S1_SINGLE) if sys.platform == "win32" else "GPT_SoVITS/s1_train.py"
+    run(a.python, script, repo,
         {"version": a.version, "hz": "25hz", "_CUDA_VISIBLE_DEVICES": "0"}, ["--config_file", str(cfg_path)])
 
 
