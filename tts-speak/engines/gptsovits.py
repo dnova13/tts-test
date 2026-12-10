@@ -1,7 +1,7 @@
 """GPT-SoVITS 엔진 (PyTorch, CPU).
 
 필요한 것:
-- GPT-SoVITS 코드 폴더 (model.json의 engine_repo, 보통 tts-train/engines/GPT-SoVITS)
+- GPT-SoVITS 코드 폴더 (model.json의 engine_repo, 없으면 TTS_GPTSOVITS_REPO 또는 tts-train/engines/GPT-SoVITS)
 - 그 폴더의 설치(requirements)와 사전 학습 모델(pretrained_models)
 - 모델 폴더: GPT 가중치(.ckpt), SoVITS 가중치(.pth), 참고 음성(.wav)과 그 문장
 
@@ -26,8 +26,12 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 from .base import Audio, Engine
+
+# tts-speak/engines/gptsovits.py → tts-test/tts-train/engines/GPT-SoVITS
+DEFAULT_REPO = Path(__file__).resolve().parents[2] / "tts-train" / "engines" / "GPT-SoVITS"
 
 
 def _load_with_soundfile(path, *args, **kwargs):
@@ -45,11 +49,26 @@ def _load_with_soundfile(path, *args, **kwargs):
 
 
 class GptSovitsEngine(Engine):
+    @staticmethod
+    def find_repo(model_dir, spec) -> Path:
+        """GPT-SoVITS 코드 폴더. 서버에서 받은 모델 zip에는 engine_repo가 없으므로 이 컴퓨터의 위치를 쓴다.
+
+        순서: model.json의 engine_repo → 환경 변수 TTS_GPTSOVITS_REPO → tts-train/engines/GPT-SoVITS
+        """
+        if spec.get("engine_repo"):
+            repo = (model_dir / spec["engine_repo"]).resolve()
+        elif os.environ.get("TTS_GPTSOVITS_REPO"):
+            repo = Path(os.environ["TTS_GPTSOVITS_REPO"]).resolve()
+        else:
+            repo = DEFAULT_REPO
+        if not (repo / "GPT_SoVITS").is_dir():
+            raise FileNotFoundError(
+                f"GPT-SoVITS 코드 폴더가 없습니다: {repo} (model.json의 engine_repo 또는 TTS_GPTSOVITS_REPO 확인)")
+        return repo
+
     def __init__(self, model_dir, spec) -> None:
         super().__init__(model_dir, spec)
-        repo = (model_dir / spec.get("engine_repo", "")).resolve()
-        if not (repo / "GPT_SoVITS").is_dir():
-            raise FileNotFoundError(f"GPT-SoVITS 코드 폴더가 없습니다: {repo} (model.json의 engine_repo 확인)")
+        repo = self.find_repo(model_dir, spec)
 
         # GPT-SoVITS는 저장소 루트 기준 상대 경로로 사전 학습 모델을 찾는다
         for p in (repo, repo / "GPT_SoVITS"):

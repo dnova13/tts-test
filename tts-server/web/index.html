@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TTS 학습 서버</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --ok: #2a8a4a; --bad: #c0392b; --run: #2f6fd6; }
+  body { font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+         max-width: 900px; margin: 24px auto; padding: 0 16px; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin-bottom: 4px; }
+  h2 { font-size: 1.1rem; margin-top: 28px; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 12px; }
+  label { display: block; margin: 8px 0 4px; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 6px 8px; }
+  .tabs label { display: inline-block; margin-right: 16px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .rows td input { width: 100%; box-sizing: border-box; }
+  button { padding: 6px 14px; cursor: pointer; }
+  .s-queued { color: var(--muted); } .s-running { color: var(--run); font-weight: 600; }
+  .s-done { color: var(--ok); font-weight: 600; } .s-failed { color: var(--bad); font-weight: 600; }
+  .msg { margin-top: 8px; white-space: pre-wrap; } .msg.bad { color: var(--bad); } .msg.ok { color: var(--ok); }
+  pre { max-height: 300px; overflow: auto; font-size: .8rem; background: #8881; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>TTS 학습 서버</h1>
+<div class="muted">녹음을 올리면 서버가 목소리 모델을 학습합니다. 학습은 오래 걸리지만 이 화면을 닫아도 계속됩니다.</div>
+
+<h2>1. 녹음 올리기</h2>
+<section>
+  <div class="tabs">
+    <label><input type="radio" name="mode" value="zip" checked> zip 하나</label>
+    <label><input type="radio" name="mode" value="files"> 소리 파일 + 문장</label>
+  </div>
+
+  <label for="name">이름 <span class="muted">(목록에 보일 이름, 비우면 자동)</span></label>
+  <input id="name" type="text" maxlength="60">
+
+  <div id="zipBox">
+    <label for="zip">zip 파일</label>
+    <input id="zip" type="file" accept=".zip">
+    <div class="muted">zip 안: <code>metadata.csv</code> (한 줄에 <code>파일이름|문장</code>) + <code>wavs/</code> 폴더의 소리 파일</div>
+  </div>
+
+  <div id="filesBox" hidden>
+    <label for="files">소리 파일 (여러 개 선택)</label>
+    <input id="files" type="file" multiple accept=".wav,.m4a,.mp3,.flac,.ogg">
+    <table class="rows"><thead><tr><th style="width:35%">파일</th><th>이 파일에서 말한 문장</th></tr></thead>
+      <tbody id="rows"></tbody></table>
+  </div>
+
+  <p class="muted">파일 하나는 1~15초, 합계 1분 이상이 좋습니다. 잡음·배경음 없이 한 사람만.</p>
+  <button id="send">올리고 학습 시작</button>
+  <div id="sendMsg" class="msg"></div>
+</section>
+
+<h2>2. 작업 목록</h2>
+<section>
+  <div class="muted" id="listMsg">불러오는 중...</div>
+  <table><thead><tr><th>이름</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
+    <tbody id="jobs"></tbody></table>
+  <pre id="logBox" hidden></pre>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function api(path, opts = {}) {
+  return fetch(path, opts).then(async (r) => {
+    if (!r.ok) {
+      let detail = r.statusText;
+      try { detail = (await r.json()).detail || detail; } catch (_) {}
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    return r;
+  });
+}
+
+// 올리기 방식 전환
+document.querySelectorAll("input[name=mode]").forEach((el) => el.addEventListener("change", () => {
+  const zip = document.querySelector("input[name=mode]:checked").value === "zip";
+  $("zipBox").hidden = !zip; $("filesBox").hidden = zip;
+}));
+
+// 파일을 고르면 파일마다 문장 칸을 만든다
+$("files").addEventListener("change", () => {
+  const body = $("rows"); body.innerHTML = "";
+  for (const f of $("files").files) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td"); name.textContent = f.name;
+    const td = document.createElement("td"); const input = document.createElement("input");
+    input.type = "text"; input.placeholder = "말한 문장 그대로"; td.appendChild(input);
+    tr.append(name, td); body.appendChild(tr);
+  }
+});
+
+$("send").addEventListener("click", async () => {
+  const msg = $("sendMsg"); msg.className = "msg"; msg.textContent = "올리는 중... (검사까지 잠시 걸립니다)";
+  const form = new FormData();
+  form.append("name", $("name").value.trim());
+  if (document.querySelector("input[name=mode]:checked").value === "zip") {
+    if (!$("zip").files.length) { msg.className = "msg bad"; msg.textContent = "zip 파일을 고르세요"; return; }
+    form.append("archive", $("zip").files[0]);
+  } else {
+    const files = $("files").files; const texts = [...$("rows").querySelectorAll("input")].map((i) => i.value.trim());
+    if (!files.length) { msg.className = "msg bad"; msg.textContent = "소리 파일을 고르세요"; return; }
+    if (texts.some((t) => !t)) { msg.className = "msg bad"; msg.textContent = "모든 파일에 문장을 적으세요"; return; }
+    for (const f of files) form.append("files", f);
+    for (const t of texts) form.append("texts", t);
+  }
+  $("send").disabled = true;
+  try {
+    const job = await (await api("/jobs", { method: "POST", body: form })).json();
+    msg.className = "msg ok";
+    msg.textContent = `등록했습니다: ${job.name} (${job.clips}개, ${job.seconds}초)` +
+      (job.warnings.length ? "\n주의: " + job.warnings.join(", ") : "");
+    refresh();
+  } catch (e) {
+    msg.className = "msg bad"; msg.textContent = "실패: " + e.message;
+  } finally { $("send").disabled = false; }
+});
+
+function when(t) {
+  if (!t) return "";
+  const d = new Date(t * 1000);
+  return d.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function statusText(j) {
+  if (j.status === "queued") return j.ahead ? `대기 (앞에 ${j.ahead}개)` : "대기 (곧 시작)";
+  if (j.status === "running") return j.cancel_requested ? "취소하는 중..." : `학습 중 · ${j.detail || "준비"}`;
+  if (j.status === "failed") return `실패: ${j.error}`;
+  if (j.status === "done") return j.detail || "완료";
+  return j.status_ko;
+}
+
+async function download(j) {
+  const blob = await (await api(`/jobs/${j.id}/model`)).blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${j.name}.zip`; a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function showLog(j) {
+  const box = $("logBox");
+  box.hidden = false; box.textContent = "기록 불러오는 중...";
+  box.textContent = (await (await api(`/jobs/${j.id}/log`)).json()).log || "(기록 없음)";
+}
+
+async function remove(j) {
+  const ask = j.status === "running" ? "학습을 멈출까요?" : j.status === "queued" ? "대기를 취소할까요?"
+    : "작업과 모델 파일을 지울까요? 되돌릴 수 없습니다.";
+  if (!confirm(ask)) return;
+  await api(`/jobs/${j.id}`, { method: "DELETE" }); refresh();
+}
+
+function button(text, fn) {
+  const b = document.createElement("button"); b.textContent = text;
+  b.addEventListener("click", () => fn().catch((e) => alert(e.message))); return b;
+}
+
+async function refresh() {
+  try {
+    const jobs = await (await api("/jobs")).json();
+    $("listMsg").textContent = jobs.length ? "" : "아직 작업이 없습니다";
+    const body = $("jobs"); body.innerHTML = "";
+    for (const j of jobs) {
+      const tr = document.createElement("tr");
+      const cells = [j.name, statusText(j), `${j.clips}개 · ${j.seconds}초`, when(j.created)].map((t) => {
+        const td = document.createElement("td"); td.textContent = t; return td; });
+      cells[1].className = "s-" + j.status;
+      const act = document.createElement("td");
+      if (j.download) act.appendChild(button("받기", () => download(j)));
+      if (j.status === "failed" || j.status === "running") act.appendChild(button("기록", () => showLog(j)));
+      act.appendChild(button(j.status === "running" || j.status === "queued" ? "취소" : "삭제", () => remove(j)));
+      tr.append(...cells, act); body.appendChild(tr);
+    }
+  } catch (e) { $("listMsg").textContent = "목록을 못 불러왔습니다: " + e.message; }
+}
+
+refresh();
+setInterval(refresh, 3000);  // 몇 초마다 상태를 다시 묻는다 (화면을 다시 열어도 이어서 보임)
+</script>
+</body>
+</html>

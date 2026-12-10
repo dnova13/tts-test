@@ -1,0 +1,7 @@
+# 이 파일을 allow.conf 로 복사하고 내 IP를 적는다 (allow.conf는 깃에 올리지 않는다).
+# 서버에는 인증이 없어서, 여기를 비우거나 allow all 로 두면 주소를 아는 누구나 쓸 수 있다.
+#
+# 내 공인 IP 확인: 브라우저로 https://ifconfig.me
+allow 203.0.113.10;     # 예: 집
+allow 192.168.0.0/24;   # 예: 같은 공유기 안
+deny all;

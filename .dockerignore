@@ -1,0 +1,20 @@
+# 이미지에는 tts-train, tts-server 코드만 들어간다
+.git
+.github
+**/.venv*
+**/__pycache__
+**/.DS_Store
+docs
+tts-speak
+tts-train/engines
+tts-train/output
+tts-train/data
+tts-server/var*
+tts-server/.env
+tts-server/nginx/allow.conf
+*.pth
+*.ckpt
+*.wav
+*.m4a
+*.mp3
+*.zip

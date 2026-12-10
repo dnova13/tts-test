@@ -54,6 +54,18 @@ pip install resampy
 - ffmpeg가 시스템에 있어야 한다 (torchcodec이 FFmpeg 라이브러리를 씀). 맥: `brew install ffmpeg`.
 - 사전 학습 모델(약 4.3GB), G2PWModel(약 560MB)을 GPT-SoVITS 공식 Hugging Face에서 받아 `GPT_SoVITS/pretrained_models`, `GPT_SoVITS/text/G2PWModel`에 푼다. `nltk_data.zip`은 가상환경 폴더(`sys.prefix`)에 푼다. (주소는 GPT-SoVITS `install.sh` 참고)
 
+## 학습 서버에서 모델 받기
+
+```
+python fetch_model.py --server https://tts.example.com --list
+python fetch_model.py --server https://tts.example.com --job <작업ID> --name myvoice
+python fetch_model.py --zip 받은파일.zip --name myvoice     # 웹 화면에서 받은 zip
+```
+
+- `models/<이름>/`에 풀린다. 이미 있으면 덮어쓰지 않는다.
+- 받은 모델의 `model.json`에는 `engine_repo`가 없다. GPT-SoVITS 코드는 `TTS_GPTSOVITS_REPO` 또는 `../tts-train/engines/GPT-SoVITS`를 쓴다.
+- 서버는 VPN(Tailscale)이나 Cloudflare Access 뒤에 있다. VPN이면 연결만 돼 있으면 되고, Access면 `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`(서비스 토큰)을 환경 변수로 둔다.
+
 ## 화면 앱 (GUI)
 
 ```
@@ -125,7 +137,8 @@ models/<이름>/
 }
 ```
 
-- `engine_repo`는 모델 폴더 기준 경로다. GPT-SoVITS 코드와 사전 학습 모델이 있어야 한다.
+- `engine_repo`는 모델 폴더 기준 경로다. GPT-SoVITS 코드와 사전 학습 모델이 있어야 한다. 없으면 `TTS_GPTSOVITS_REPO` → `../tts-train/engines/GPT-SoVITS` 순서로 찾는다.
+- `format`은 model.json 형식 버전이다 (지금 1).
 - 참고 음성은 3~10초 정도의 깨끗한 녹음.
 
 ## 구조
@@ -135,6 +148,7 @@ models/<이름>/
 | `speak.py` | 터미널 앱: 입력 → 엔진 → 재생, 시간 표시, 저장 |
 | `gui.py` | 화면 앱 (PySide6). 읽기·학습 탭. 무거운 일은 작업 스레드에서 |
 | `train_tab.py` | 화면 앱의 학습 탭. 학습 도구 명령을 QProcess로 차례로 돌림 |
+| `fetch_model.py` | 학습 서버(또는 zip)에서 모델 받아 `models/`에 풀기 |
 | `audio.py` | 재생·멈춤·wav 저장 (두 앱이 같이 씀) |
 | `engines/__init__.py` | `model.json`의 engine으로 엔진 고르기 (쓸 때만 불러옴) |
 | `engines/base.py` | 엔진 공통 모양 (`speak(text) → Audio 또는 None`) |

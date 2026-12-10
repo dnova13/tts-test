@@ -28,3 +28,11 @@ tts-speak/out/
 *.wav
 *.m4a
 *.mp3
+
+# 학습 서버 작업 데이터 (업로드 녹음, 모델)
+tts-server/var/
+
+# 학습 서버 서버별 설정 (폴더 경로, 허용 IP)
+tts-server/.env
+tts-server/nginx/allow.conf
+tts-server/var-*/

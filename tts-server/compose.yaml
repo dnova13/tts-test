@@ -1,0 +1,60 @@
+# TTS 학습 서버 (도커). 저장소 루트나 tts-server 어디서든:
+#   docker compose -f tts-server/compose.yaml --profile nginx up -d --build
+#
+# 서버 쪽 폴더 (바꾸려면 tts-server/.env 에 적는다. .env.example 참고)
+#   TTS_DATA_DIR        작업 목록·업로드·모델 zip   (기본 /srv/tts/data)
+#   TTS_PRETRAINED_DIR  GPT-SoVITS pretrained_models (기본 /srv/tts/models/pretrained_models)
+#   TTS_G2PW_DIR        GPT-SoVITS G2PWModel         (기본 /srv/tts/models/G2PWModel)
+#
+# 서버에는 인증이 없다. 밖에서는 nginx(시험, IP 제한) 또는 VPN/Cloudflare Access로만 들어온다.
+
+x-common: &common
+  image: tts-server:latest
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - ${TTS_DATA_DIR:-/srv/tts/data}:/data
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *common
+    build:
+      context: ..
+      dockerfile: tts-server/Dockerfile
+      args:
+        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}
+        UID: ${TTS_UID:-1000}
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]   # 0.0.0.0은 컨테이너 안에서만
+    ports:
+      - "127.0.0.1:${TTS_API_PORT:-8000}:8000"   # 서버 밖으로는 안 열림 (VPN의 tailscale serve, cloudflared가 여기로)
+
+  worker:
+    <<: *common
+    command: ["python", "worker.py"]
+    depends_on: [api]          # 이미지를 api 쪽에서 빌드하므로 그 뒤에
+    volumes:
+      - ${TTS_DATA_DIR:-/srv/tts/data}:/data
+      - ${TTS_PRETRAINED_DIR:-/srv/tts/models/pretrained_models}:/opt/GPT-SoVITS/GPT_SoVITS/pretrained_models
+      - ${TTS_G2PW_DIR:-/srv/tts/models/G2PWModel}:/opt/GPT-SoVITS/GPT_SoVITS/text/G2PWModel
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]   # GPU는 worker만. 서버에 NVIDIA Container Toolkit 필요
+    stop_grace_period: 60s       # 멈출 때 학습 프로세스를 정리할 시간
+
+  # 시험용 입구. --profile nginx 를 줄 때만 뜬다. VPN/Access로 바꾸면 빼고 띄운다
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: [nginx]
+    depends_on: [api]
+    ports:
+      - "${TTS_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/tts.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/allow.conf:/etc/nginx/allow.conf:ro   # 들어올 수 있는 IP (allow.conf.example 참고, 깃에 안 올림)
+    restart: unless-stopped

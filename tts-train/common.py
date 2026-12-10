@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -46,5 +47,16 @@ def find_exe(name: str) -> str | None:
 
 
 def fail(msg: str) -> None:
-    print(f"[오류] {msg}", file=sys.stderr)
+    """오류를 알리고 끝낸다. 서버 워커는 '[오류]'로 시작하는 마지막 줄을 실패 이유로 쓴다."""
+    print(f"[오류] {msg}", file=sys.stderr, flush=True)
     sys.exit(1)
+
+
+# 서버 워커가 읽는 진행 상황 줄. 엔진 스크립트 출력과 섞여도 골라낼 수 있게 앞에 표시를 붙인다.
+PROGRESS_PREFIX = "@progress "
+
+
+def progress(enabled: bool, step: str, **info) -> None:
+    """--progress json 일 때만 진행 상황을 JSON 한 줄로 출력한다."""
+    if enabled:
+        print(PROGRESS_PREFIX + json.dumps({"step": step, **info}, ensure_ascii=False), flush=True)

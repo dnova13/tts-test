@@ -89,6 +89,26 @@ python prepare_data.py            # 두 엔진 모두 정리
   - 화면으로 하려면 실행 앱 `gui.py`의 **학습 탭**을 쓴다 (같은 두 명령을 돌림). `tts-speak/README.md` 참고.
 - **MeloTTS**: 공식 학습 문서를 따른다. `output/melo/metadata.list`로 `preprocess_text.py`를 돌린 뒤 `train.sh`로 학습한다.
 
+### 서버에서 부를 때 (tts-server 워커)
+
+같은 스크립트를 인자만 바꿔 부른다. 인자를 안 주면 위의 로컬 방식 그대로다.
+
+```
+python prepare_data.py --data <작업>/upload --speaker voice --work <작업>/work/prepared \
+    --engine gptsovits --min-total 5 --progress json
+python train_gptsovits.py --voice voice --prepared <작업>/work/prepared/gptsovits \
+    --work <작업>/work/train --out <작업>/work/model --zip <작업>/model.zip --progress json
+```
+
+| 인자 | 로컬 (기본) | 서버 |
+|---|---|---|
+| 녹음 | `data/<이름>/` (`--voice`) | `--data` 폴더 |
+| 정리 결과 | `output/<엔진>/<이름>/` | `--work` 폴더 / `--prepared` |
+| 학습 중간물·가중치 | 엔진 폴더 `logs/`, `*_weights_v2/` | `--work` 폴더 안 (작업마다 따로, 이어서 학습할 일 없음) |
+| 결과 | `tts-speak/models/<이름>_trained/` | `--out` 폴더 + `--zip` (zip은 `engine_repo`를 뺀다) |
+| 출력 | 사람이 읽는 글 | `--progress json`: `@progress {"step": ...}` 줄 |
+| 실패 | `[오류] 이유` + 종료 코드 1 | 같음 (워커가 `[오류]` 줄을 실패 이유로 씀) |
+
 ### 5. 모델 폴더로 내보내기
 
 학습 결과를 실행 앱(`tts-speak/models/<이름>/`)으로 복사하고 `model.json`을 쓴다. 형식은 `tts-speak/README.md`.

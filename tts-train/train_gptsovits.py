@@ -14,6 +14,10 @@
   python train_gptsovits.py --voice nishow --sovits-epochs 8 --gpt-epochs 15 --version v2
   python train_gptsovits.py --voice nishow --only export     # 내보내기만 다시
 
+서버 워커가 부를 때 (작업 폴더 안에서만 읽고 쓴다. 이어서 학습할 일이 없다):
+  python train_gptsovits.py --voice voice --prepared <작업>/work/prepared/gptsovits \
+      --work <작업>/work/train --out <작업>/work/model --zip <작업>/model.zip --progress json
+
 GPU: NVIDIA가 있으면 GPT-SoVITS가 알아서 cuda를 쓴다. 맥은 CPU로 학습한다 (공식: 맥 GPU 학습 품질 낮음).
 """
 
@@ -25,9 +29,11 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
-from common import ROOT, fail, load_config, rel
+from common import ROOT, fail, load_config, progress, rel
 
 # 저장소 루트 기준 경로 (GPT-SoVITS config.py / webui.py와 같은 값)
 BERT = "GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large"
@@ -42,6 +48,29 @@ PRETRAINED = {
 STEPS = ("prepare", "sovits", "gpt", "export")
 SPEAK_MODELS = ROOT.parent / "tts-speak" / "models"
 S1_SINGLE = Path(__file__).resolve().parent / "gptsovits_s1_single.py"  # 윈도우 GPT 학습 실행기
+MODEL_FORMAT = 1  # model.json 형식 버전 (앱과 서버의 호환 확인용)
+
+
+@dataclass
+class Paths:
+    """학습이 읽고 쓰는 곳. 로컬은 엔진 폴더 안(WebUI와 같은 곳), 서버는 작업 폴더 안."""
+    opt_dir: Path      # 1A~1C 결과, 학습 중간 기록
+    sovits_dir: Path   # SoVITS 가중치
+    gpt_dir: Path      # GPT 가중치
+    tmp: Path          # 학습 설정 임시 파일
+
+
+def make_paths(a, repo: Path) -> Paths:
+    if a.work:
+        work = Path(a.work).resolve()
+        p = Paths(work / "logs", work / "weights" / "sovits", work / "weights" / "gpt", work / "tmp")
+    else:
+        # 가중치 폴더는 WebUI가 시작할 때 만든다. 없으면 학습 끝에 저장이 실패한다
+        p = Paths(repo / "logs" / a.voice, repo / f"SoVITS_weights_{a.version}",
+                  repo / f"GPT_weights_{a.version}", repo / "TEMP")
+    for d in (p.opt_dir, p.sovits_dir, p.gpt_dir, p.tmp):
+        d.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def cuda_available(python: str) -> bool:
@@ -71,20 +100,29 @@ def merge_parts(opt_dir: Path, pattern: str, merged: str, header: str | None = N
 
 
 def step_prepare(a, repo: Path, opt_dir: Path, list_path: Path, wav_dir: Path, is_half: bool) -> None:
+    show = a.progress == "json"
     common = {"inp_text": str(list_path), "inp_wav_dir": str(wav_dir), "exp_name": a.voice,
               "opt_dir": str(opt_dir), "i_part": "0", "all_parts": "1", "_CUDA_VISIBLE_DEVICES": "0",
               "is_half": str(is_half), "version": a.version}
     opt_dir.mkdir(parents=True, exist_ok=True)
 
+    progress(show, "1A", label="글 특징")
     run(a.python, "GPT_SoVITS/prepare_datasets/1-get-text.py", repo, {**common, "bert_pretrained_dir": BERT})
     merge_parts(opt_dir, "2-name2text-*.txt", "2-name2text.txt")
 
+    progress(show, "1B", label="소리 특징")
     hubert_env = {**common, "cnhubert_base_dir": HUBERT, "sv_path": SV}
     run(a.python, "GPT_SoVITS/prepare_datasets/2-get-hubert-wav32k.py", repo, hubert_env)
+    # 이 스크립트는 녹음 하나가 실패해도 오류를 찍고 정상 종료한다. 결과가 없으면 여기서 멈춘다
+    # (그냥 두면 뒤의 SoVITS 학습에서 ZeroDivisionError로 엉뚱하게 실패함)
+    if not any((opt_dir / "4-cnhubert").glob("*.pt")):
+        fail(f"소리 특징을 하나도 만들지 못했습니다 ({opt_dir / '4-cnhubert'}). 위 기록의 Traceback을 확인하세요 "
+             "(엔진 폴더에 쓰기 권한이 없으면 생김)")
     if "Pro" in a.version:
         run(a.python, "GPT_SoVITS/prepare_datasets/2-get-sv.py", repo, hubert_env)
 
     s2g, _ = PRETRAINED[a.version]
+    progress(show, "1C", label="소리 토큰")
     run(a.python, "GPT_SoVITS/prepare_datasets/3-get-semantic.py", repo,
         {**common, "pretrained_s2G": s2g, "s2config_path": s2_config_file(a.version)})
     merge_parts(opt_dir, "6-name2semantic-*.tsv", "6-name2semantic.tsv", header="item_name\tsemantic_audio")
@@ -94,7 +132,7 @@ def s2_config_file(version: str) -> str:
     return f"GPT_SoVITS/configs/s2{version}.json" if "Pro" in version else "GPT_SoVITS/configs/s2.json"
 
 
-def step_sovits(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path) -> None:
+def step_sovits(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path, sovits_dir: Path) -> None:
     data = json.loads((repo / s2_config_file(a.version)).read_text(encoding="utf-8"))
     batch = a.batch if is_half else max(1, a.batch // 2)
     s2g, _ = PRETRAINED[a.version]
@@ -106,7 +144,7 @@ def step_sovits(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path) -> None:
     })
     data["model"]["version"] = a.version
     data["data"]["exp_dir"] = data["s2_ckpt_dir"] = str(opt_dir)
-    data["save_weight_dir"] = f"SoVITS_weights_{a.version}"
+    data["save_weight_dir"] = str(sovits_dir)
     data["name"] = a.voice
     data["version"] = a.version
     (opt_dir / f"logs_s2_{a.version}").mkdir(parents=True, exist_ok=True)
@@ -115,7 +153,7 @@ def step_sovits(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path) -> None:
     run(a.python, "GPT_SoVITS/s2_train.py", repo, {"version": a.version}, ["--config", str(cfg_path)])
 
 
-def step_gpt(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path) -> None:
+def step_gpt(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path, gpt_dir: Path) -> None:
     import yaml  # GPT-SoVITS 환경에 있음 (PyYAML)
 
     data = yaml.safe_load((repo / "GPT_SoVITS/configs/s1longer-v2.yaml").read_text(encoding="utf-8"))
@@ -126,7 +164,7 @@ def step_gpt(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path) -> None:
     data["train"].update({
         "batch_size": batch, "epochs": a.gpt_epochs, "save_every_n_epoch": a.gpt_epochs,
         "if_save_every_weights": True, "if_save_latest": True, "if_dpo": False,
-        "half_weights_save_dir": f"GPT_weights_{a.version}", "exp_name": a.voice,
+        "half_weights_save_dir": str(gpt_dir), "exp_name": a.voice,
     })
     data["pretrained_s1"] = s1
     data["train_semantic_path"] = str(opt_dir / "6-name2semantic.tsv")
@@ -147,23 +185,24 @@ def latest(folder: Path, prefix: str, suffix: str) -> Path:
     return max(files, key=lambda p: p.stat().st_mtime)
 
 
-def step_export(a, repo: Path, list_path: Path) -> None:
-    sovits = latest(repo / f"SoVITS_weights_{a.version}", f"{a.voice}_", ".pth")
-    gpt = latest(repo / f"GPT_weights_{a.version}", f"{a.voice}-", ".ckpt")
+def step_export(a, repo: Path, list_path: Path, paths: Paths) -> None:
+    sovits = latest(paths.sovits_dir, f"{a.voice}_", ".pth")
+    gpt = latest(paths.gpt_dir, f"{a.voice}-", ".ckpt")
 
     # 참고 음성: 지정한 것, 없으면 학습 목록의 첫 녹음
     first = list_path.read_text(encoding="utf-8").splitlines()[0].split("|")
     ref_audio = Path(a.ref_audio) if a.ref_audio else Path(first[0])
     ref_text = a.ref_text or first[3]
 
-    dst = SPEAK_MODELS / a.export_name
+    dst = Path(a.out).resolve() if a.out else SPEAK_MODELS / a.export_name
     if (dst / "model.json").exists():
-        fail(f"이미 있는 모델 폴더입니다: {dst} (덮어쓰지 않습니다. --export-name으로 다른 이름을 주세요)")
+        fail(f"이미 있는 모델 폴더입니다: {dst} (덮어쓰지 않습니다. --export-name이나 --out으로 다른 곳을 주세요)")
     dst.mkdir(parents=True, exist_ok=True)
     for src in (sovits, gpt):
         shutil.copy2(src, dst / src.name)
     shutil.copy2(ref_audio, dst / "ref.wav")
     spec = {
+        "format": MODEL_FORMAT,
         "engine": "gptsovits",
         "engine_repo": Path(os.path.relpath(repo, dst)).as_posix(),
         "language": "ko",
@@ -173,9 +212,27 @@ def step_export(a, repo: Path, list_path: Path) -> None:
         "ref_text": ref_text,
         "device": "cpu",
     }
+    if a.zip:
+        # 다른 컴퓨터에서 쓸 모델이라 이 컴퓨터의 엔진 경로는 넣지 않는다 (앱이 자기 엔진 위치를 씀)
+        del spec["engine_repo"]
     (dst / "model.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"\n내보내기 완료: {dst}\n  GPT    {gpt.name}\n  SoVITS {sovits.name}")
-    print(f"실행: cd tts-speak && python speak.py {a.export_name}")
+    if a.zip:
+        make_zip(dst, Path(a.zip).resolve())
+    else:
+        print(f"실행: cd tts-speak && python speak.py {dst.name}")
+
+
+def make_zip(src: Path, zip_path: Path) -> None:
+    """모델 폴더를 zip 하나로 묶는다. 다 쓴 뒤에 이름을 바꿔서, 반쯤 쓴 zip이 보이지 않게 한다."""
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    part = zip_path.with_name(zip_path.name + ".part")
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(src.iterdir()):
+            if f.is_file():
+                z.write(f, f.name)
+    part.replace(zip_path)
+    print(f"zip: {zip_path} ({zip_path.stat().st_size / 1e6:.0f}MB)")
 
 
 def main() -> None:
@@ -190,36 +247,44 @@ def main() -> None:
     ap.add_argument("--export-name", help="tts-speak/models/ 아래 폴더 이름 (기본: <voice>_trained)")
     ap.add_argument("--ref-audio", help="실행 때 쓸 참고 음성 (기본: 학습 목록의 첫 녹음)")
     ap.add_argument("--ref-text", help="참고 음성의 문장 (기본: 학습 목록의 첫 문장)")
+    ap.add_argument("--prepared", help="prepare_data가 만든 폴더 (train.list + wavs/, 기본: output/gptsovits/<voice>)")
+    ap.add_argument("--work", help="학습 중간물·가중치를 둘 폴더 (서버용, 기본: 엔진 폴더 안)")
+    ap.add_argument("--out", help="모델 폴더를 내보낼 곳 (기본: tts-speak/models/<export-name>)")
+    ap.add_argument("--zip", help="모델 폴더를 이 zip으로도 묶는다 (engine_repo는 빼고)")
+    ap.add_argument("--progress", choices=["text", "json"], default="text", help="json: 서버 워커용 진행 줄 출력")
     a = ap.parse_args()
     a.export_name = a.export_name or f"{a.voice}_trained"
 
     cfg = load_config()
-    repo = rel(cfg["engines"]["dir"]) / cfg["engines"]["gptsovits"]["folder"]
+    # 엔진 위치: 환경 변수 TTS_GPTSOVITS_REPO (도커 이미지 등) → config.toml
+    env_repo = os.environ.get("TTS_GPTSOVITS_REPO")
+    repo = Path(env_repo).resolve() if env_repo else rel(cfg["engines"]["dir"]) / cfg["engines"]["gptsovits"]["folder"]
     if not (repo / "GPT_SoVITS").is_dir():
         fail(f"GPT-SoVITS가 없습니다: {repo} (setup_engines.py)")
-    data_dir = rel(cfg["output"]["dir"]) / "gptsovits" / a.voice
+    data_dir = Path(a.prepared).resolve() if a.prepared else rel(cfg["output"]["dir"]) / "gptsovits" / a.voice
     list_path = data_dir / "train.list"
     if not list_path.exists():
         fail(f"학습 목록이 없습니다: {list_path} (prepare_data.py --voice {a.voice} --engine gptsovits)")
-    opt_dir = repo / "logs" / a.voice  # WebUI와 같은 위치 (exp_root=logs)
-    tmp = repo / "TEMP"
-    tmp.mkdir(exist_ok=True)
-    # 가중치 저장 폴더 (WebUI는 시작할 때 만든다. 없으면 학습 끝에 저장이 실패함)
-    for folder in (f"SoVITS_weights_{a.version}", f"GPT_weights_{a.version}"):
-        (repo / folder).mkdir(exist_ok=True)
+    paths = make_paths(a, repo)
+    show = a.progress == "json"
 
     is_half = cuda_available(a.python)
     print(f"GPT-SoVITS {a.version}, 장치 {'cuda (반정밀도)' if is_half else 'cpu'}, 목소리 {a.voice}")
 
     steps = [a.only] if a.only else list(STEPS)
+    progress(show, "start", device="cuda" if is_half else "cpu", version=a.version)
     if "prepare" in steps:
-        step_prepare(a, repo, opt_dir, list_path, data_dir / "wavs", is_half)
+        step_prepare(a, repo, paths.opt_dir, list_path, data_dir / "wavs", is_half)
     if "sovits" in steps:
-        step_sovits(a, repo, opt_dir, is_half, tmp)
+        progress(show, "sovits", label="SoVITS 학습", epochs=a.sovits_epochs)
+        step_sovits(a, repo, paths.opt_dir, is_half, paths.tmp, paths.sovits_dir)
     if "gpt" in steps:
-        step_gpt(a, repo, opt_dir, is_half, tmp)
+        progress(show, "gpt", label="GPT 학습", epochs=a.gpt_epochs)
+        step_gpt(a, repo, paths.opt_dir, is_half, paths.tmp, paths.gpt_dir)
     if "export" in steps:
-        step_export(a, repo, list_path)
+        progress(show, "export", label="내보내기")
+        step_export(a, repo, list_path, paths)
+    progress(show, "done")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+# GPU 없는 곳(맥)에서 구조만 시험할 때 덧붙인다:
+#   docker compose -f tts-server/compose.yaml -f tts-server/compose.cpu.yaml --profile nginx up -d --build
+# PyTorch를 CPU판으로 깔고, worker의 GPU 요구를 지우고, GPU가 없어도 시작하게 한다. 학습은 아주 느리다.
+services:
+  api:
+    build:
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cpu
+  worker:
+    deploy: !reset {}
+    environment:
+      TTS_ALLOW_CPU: "1"

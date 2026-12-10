@@ -87,6 +87,21 @@
   - CPU: 불러오기 10.6초, RTF 0.80~0.82 (맥 0.27보다 느림).
   - **GPU(cuda, fp32)는 RTF 7~13으로 CPU보다 10배 느리다.** GPU 메모리 약 6GB 사용. 8GB에서 넘쳐 시스템 메모리로 밀리는 것으로 추정. 원인 미확인.
 
+## 학습 서버 (tts-server)
+
+- tts-server는 tts-train을 **import하지 않고 명령으로 실행**한다. 학습은 엔진 전용 가상환경(`TTS_TRAIN_PYTHON`)에서, 서버는 FastAPI만 든 가벼운 가상환경에서 돈다.
+- tts-train 스크립트를 고칠 때는 인자 없이 쓰는 로컬 방식과 서버 인자(`--data --work --prepared --out --zip --progress json`)가 둘 다 되게 한다.
+- 진행 상황은 `@progress {json}` 한 줄로 낸다. 실패 이유는 `[오류]`로 시작하는 줄 (`common.fail`). 워커가 이 둘을 읽는다.
+- 서버 학습은 작업 폴더 안에서만 읽고 쓴다 (엔진 폴더의 `logs/`, `*_weights_*`를 쓰지 않음). 그래서 이어서 학습 문제가 없다.
+- 모델 zip의 `model.json`에는 `engine_repo`를 넣지 않는다. 앱이 자기 엔진 위치를 쓴다.
+- 서버 자체에는 인증(API 키)이 없다. 접근은 VPN(Tailscale) 또는 Cloudflare Access로만 막는다. 그래서 API는 `127.0.0.1`에서만 받고, 공유기 포트를 열거나 `0.0.0.0`으로 띄우지 않는다.
+- 비밀값(Cloudflare 서비스 토큰)은 환경 변수로만. 코드·문서·깃에 넣지 않는다.
+- 업로드는 사용자가 보낸 파일이다: 경로 조작, 크기, 확장자를 검사하고 작업 폴더 밖에 쓰지 않는다.
+- 도커: 이미지 하나(api·worker 공용), GPU는 worker에만 준다. PyTorch는 `TORCH_INDEX`(cu128 / cpu)로 먼저 깔고 GPT-SoVITS 요구 목록을 깐다. 사전 학습 모델은 이미지에 넣지 않고 볼륨으로 붙인다.
+- GPT-SoVITS `2-get-hubert-wav32k.py`는 **작업 폴더(엔진 루트)에 임시 파일**을 쓴다. 엔진 폴더에 쓰기 권한이 없으면 오류를 찍고도 정상 종료해서, 뒤의 SoVITS 학습이 ZeroDivisionError로 엉뚱하게 실패한다. 이미지에서 엔진 폴더를 실행 계정 소유로 두고, `train_gptsovits.py`가 1B 결과를 확인한다.
+- 시험 입구 nginx는 `allow.conf`(허용 IP)가 없으면 `deploy.py`가 띄우지 않는다. 서버에 인증이 없기 때문이다.
+- 맥 CPU에서 확인 (2026-12-10): 업로드(zip, 파일+문장) → 검사 → 대기열 순서 → 학습 → zip → 받기. 나쁜 zip(`../`, metadata 없음) 거절.
+
 ## 모델 폴더 약속
 
 - 실행 앱은 모델 폴더의 `model.json`만 보고 엔진을 고른다. 학습 도구는 항상 이 모양으로 내보낸다.
@@ -101,6 +116,7 @@
 - ONNX 변환이 되는지
 - 윈도우에서 gui.py, system 엔진(PowerShell 음성), MeloTTS 실행
 - 윈도우 GPU 실행이 CPU보다 느린 이유
+- 학습 서버(도커)가 리눅스 + NVIDIA에서 도는지 (nginx 입구, VPN/Cloudflare Access 포함)
 - (확인됨) 맥 CPU 실행 속도: 긴 문장 기준 GPT-SoVITS RTF 0.27, MeloTTS RTF 0.22
 - (확인됨, 2026-12-09) GPT-SoVITS 학습이 RTX 5070 Laptop + torch 2.11.0+cu128에서 끝까지 됨. GPT 단계는 `gptsovits_s1_single.py`로 감싸서 돈다 (위 "윈도우" 절)
 - (확인됨, 2026-12-09) 실행 앱 speak.py가 윈도우에서 GPT-SoVITS 모델로 읽기·재생·저장됨
