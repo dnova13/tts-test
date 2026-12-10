@@ -8,12 +8,16 @@ API는 127.0.0.1에서만 받고, 밖에서는 그 둘 중 하나를 거쳐서�
 
 from __future__ import annotations
 
+import json
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel
 
 import db
 import settings
@@ -125,6 +129,37 @@ def download(job_id: str) -> FileResponse:
         raise HTTPException(409, "아직 완료되지 않았습니다")
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in job["name"]) or "voice"
     return FileResponse(path, media_type="application/zip", filename=f"{safe}.zip")
+
+
+class SpeakIn(BaseModel):
+    text: str
+
+
+@app.post("/jobs/{job_id}/speak")
+def speak(job_id: str, body: SpeakIn) -> Response:
+    """완성된 모델로 문장을 읽어 wav로 돌려준다. 실제로 읽는 건 들어보기 서비스(preview.py)."""
+    job = must_get(job_id)
+    if job["status"] != "done" or not storage.model_zip(job_id).exists():
+        raise HTTPException(409, "완료된 작업만 들어볼 수 있습니다")
+    text = " ".join(body.text.split())
+    if not text or len(text) > settings.PREVIEW_MAX_CHARS:
+        raise HTTPException(400, f"문장은 1~{settings.PREVIEW_MAX_CHARS}자로 넣으세요")
+    req = urllib.request.Request(
+        f"{settings.PREVIEW_URL}/speak", method="POST",
+        data=json.dumps({"job_id": job_id, "text": text}).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:  # 처음엔 모델 불러오기로 오래 걸림
+            headers = {k: v for k, v in r.headers.items() if k.lower().startswith("x-")}
+            return Response(r.read(), media_type="audio/wav", headers=headers)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read()).get("detail", e.reason)
+        except Exception:  # noqa: BLE001
+            detail = e.reason
+        raise HTTPException(e.code, detail) from None
+    except OSError:
+        raise HTTPException(503, "들어보기 서비스가 꺼져 있습니다 (preview)") from None
 
 
 @app.delete("/jobs/{job_id}")

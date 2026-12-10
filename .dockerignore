@@ -1,17 +1,19 @@
-# 이미지에는 tts-train, tts-server 코드만 들어간다
+# 이미지에는 tts-train, tts-server 코드와 tts-speak의 엔진 코드(들어보기용)만 들어간다
 .git
 .github
-**/.venv*
-**/__pycache__
-**/.DS_Store
 docs
-tts-speak
+tts-speak/*
+!tts-speak/engines
+!tts-speak/audio.py
 tts-train/engines
 tts-train/output
 tts-train/data
 tts-server/var*
 tts-server/.env
 tts-server/nginx/allow.conf
+**/.venv*
+**/__pycache__
+**/.DS_Store
 *.pth
 *.ckpt
 *.wav

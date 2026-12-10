@@ -1,10 +1,12 @@
 # tts-server — 학습 서버
 
 녹음을 올리면 목소리 모델을 학습해서 zip으로 내준다. 학습은 오래 걸려서 뒤에서 하고, 화면을 닫아도 계속된다.
+받기 전에 웹 화면에서 아무 문장이나 읽혀 **들어볼 수 있다** (들어보기).
 모델을 받은 앱(`tts-speak`)은 자기 컴퓨터에서 오프라인으로 읽는다. 설계 배경은 [README 7장](../README.md#7-서버-구조-계획).
 
 ```
 [웹 화면] → [api.py] → [작업 목록 jobs.db] ← [worker.py] → tts-train (prepare_data → train_gptsovits) → model.zip
+                 └─ 들어보기 → [preview.py] → model.zip을 풀어 tts-speak 엔진으로 읽기 → wav
 ```
 
 ## 파일
@@ -13,6 +15,7 @@
 |---|---|
 | `api.py` | FastAPI. 업로드·검사·작업 등록·상태·기록·다운로드·취소. 바로 응답한다 |
 | `worker.py` | 대기 작업을 먼저 올라온 순서로 하나씩 학습한다. tts-train을 별도 프로세스로 실행 |
+| `preview.py` | 들어보기. 완성 모델을 메모리에 하나 올려 두고 문장을 읽어 wav로 준다. api만 부른다 (밖에 안 염) |
 | `db.py` | SQLite 작업 목록. 상태 `queued → running → done / failed / canceled (→ expired)` |
 | `storage.py` | 작업 폴더, zip 안전하게 풀기, 파일+문장 저장, `prepare_data.py --check`로 검사 |
 | `settings.py` | 설정 (전부 환경 변수) |
@@ -38,6 +41,9 @@
 | `TTS_KEEP_WORK` | 0 | 1이면 완료 뒤에도 원본·중간물을 남김 (디버깅) |
 | `TTS_MODEL_KEEP_DAYS` | 30 | 완성 모델 보관 일수. 지나면 zip을 지우고 "만료" |
 | `TTS_ALLOW_CPU` | 0 | 1이면 GPU 없이도 워커가 시작한다 (맥 시험용). 기본은 GPU가 안 보이면 바로 멈춘다 |
+| `TTS_PREVIEW_URL` | `http://127.0.0.1:8100` | api가 부를 들어보기 주소 (도커는 `http://preview:8100`) |
+| `TTS_PREVIEW_DEVICE` | `cpu` | 들어보기 장치. 학습 GPU와 메모리가 부딪히지 않게 기본은 CPU. 넉넉하면 `cuda` |
+| `TTS_PREVIEW_MAX_CHARS` | 200 | 들어보기 문장 최대 글자 수 |
 
 ## 실행 (개발: 맥·윈도우)
 
@@ -47,6 +53,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 export TTS_TRAIN_PYTHON=$PWD/../tts-speak/.venv-gptsovits/bin/python
 .venv/bin/uvicorn api:app --host 127.0.0.1 --port 8000     # 터미널 1
 .venv/bin/python worker.py                                 # 터미널 2 (같은 환경 변수)
+$TTS_TRAIN_PYTHON -m uvicorn preview:app --host 127.0.0.1 --port 8100   # 터미널 3: 들어보기 (엔진 환경에서)
 ```
 
 브라우저로 `http://127.0.0.1:8000` → 녹음 올리기.
@@ -66,6 +73,7 @@ export TTS_TRAIN_PYTHON=$PWD/../tts-speak/.venv-gptsovits/bin/python
 | `GET /jobs/{id}` | 작업 하나 |
 | `GET /jobs/{id}/log` | 학습 기록 끝부분 |
 | `GET /jobs/{id}/model` | 완성 모델 zip |
+| `POST /jobs/{id}/speak` | 들어보기. JSON `{"text": "문장"}` → wav (헤더 `X-Audio-Seconds`, `X-Took-Seconds`). 처음 한 번은 모델 불러오기로 10~30초 |
 | `DELETE /jobs/{id}` | 대기 → 취소, 학습 중 → 멈춤 요청, 끝난 작업 → 파일과 기록 삭제 |
 
 ## 작업 폴더
@@ -78,6 +86,7 @@ $TTS_HOME/
     work/       정리한 데이터, 학습 중간물·가중치, 모델 폴더 (완료 뒤 지움, 실패하면 원인 보려고 남김)
     train.log   학습 기록
     model.zip   완성 모델: model.json(engine_repo 없음) + 가중치 + ref.wav
+    preview/    들어보기용으로 푼 모델 (만료·삭제 때 같이 지움)
 ```
 
 ## 모델 받기 (앱 쪽)
@@ -97,8 +106,9 @@ python gui.py myvoice
 [밖] ──(시험) nginx :8080, IP 제한──┐
      ──(나중) VPN / Access ─────────┤
                                     ▼
-                       api :8000 (127.0.0.1만) ── /srv/tts/data ── worker (GPU)
-                                                                  └ /srv/tts/models (사전 학습 모델)
+                       api :8000 (127.0.0.1만) ── /srv/tts/data ── worker (GPU, 학습)
+                          └──────────────────────── preview (CPU, 들어보기)
+                                       worker·preview 공통: /srv/tts/models (사전 학습 모델)
 ```
 
 ### 1. 서버 준비 (처음 한 번, `sudo` 필요)

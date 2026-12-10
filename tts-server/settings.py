@@ -11,6 +11,9 @@
   TTS_KEEP_WORK        1이면 완료 뒤에도 업로드 원본·중간물을 남긴다 (디버깅용, 기본 0)
   TTS_MODEL_KEEP_DAYS  완성 모델 zip 보관 일수 (기본 30, 0이면 계속 보관)
   TTS_ALLOW_CPU        1이면 GPU 없이도 워커를 시작한다 (맥 시험용. 기본은 GPU가 없으면 멈춤)
+  TTS_PREVIEW_URL      들어보기 서비스 주소 (기본 http://127.0.0.1:8100, 도커는 http://preview:8100)
+  TTS_PREVIEW_DEVICE   들어보기 장치 (기본 cpu. GPU 메모리가 넉넉하면 cuda)
+  TTS_PREVIEW_MAX_CHARS 들어보기 문장 최대 글자 수 (기본 200)
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 TRAIN_DIR = ROOT.parent / "tts-train"
+SPEAK_DIR = ROOT.parent / "tts-speak"   # 들어보기가 실행 앱의 엔진 코드를 그대로 쓴다
 
 
 def _int(name: str, default: int) -> int:
@@ -41,6 +45,9 @@ BATCH = _int("TTS_BATCH", 4)
 KEEP_WORK = os.environ.get("TTS_KEEP_WORK", "0") == "1"
 MODEL_KEEP_DAYS = _int("TTS_MODEL_KEEP_DAYS", 30)
 ALLOW_CPU = os.environ.get("TTS_ALLOW_CPU", "0") == "1"
+PREVIEW_URL = os.environ.get("TTS_PREVIEW_URL", "http://127.0.0.1:8100").rstrip("/")
+PREVIEW_DEVICE = os.environ.get("TTS_PREVIEW_DEVICE", "cpu")
+PREVIEW_MAX_CHARS = _int("TTS_PREVIEW_MAX_CHARS", 200)
 MAX_ATTEMPTS = 3          # 서버가 학습 도중 꺼졌을 때 다시 시도하는 횟수
 AUDIO_EXTS = {".wav", ".m4a", ".mp3", ".flac", ".ogg"}
 OWNER = "me"              # 지금은 혼자 쓴다. 공개할 때 로그인 사용자 ID로 바꾼다

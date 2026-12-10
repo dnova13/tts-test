@@ -99,6 +99,9 @@
 - 업로드는 사용자가 보낸 파일이다: 경로 조작, 크기, 확장자를 검사하고 작업 폴더 밖에 쓰지 않는다.
 - 도커: 이미지 하나(api·worker 공용), GPU는 worker에만 준다. PyTorch는 `TORCH_INDEX`(cu128 / cpu)로 먼저 깔고 GPT-SoVITS 요구 목록을 깐다. 사전 학습 모델은 이미지에 넣지 않고 볼륨으로 붙인다.
 - GPT-SoVITS `2-get-hubert-wav32k.py`는 **작업 폴더(엔진 루트)에 임시 파일**을 쓴다. 엔진 폴더에 쓰기 권한이 없으면 오류를 찍고도 정상 종료해서, 뒤의 SoVITS 학습이 ZeroDivisionError로 엉뚱하게 실패한다. 이미지에서 엔진 폴더를 실행 계정 소유로 두고, `train_gptsovits.py`가 1B 결과를 확인한다.
+- 들어보기(`preview.py`)는 실행 앱의 엔진 코드(`tts-speak/engines`)를 그대로 쓴다. 엔진을 고치면 서버 들어보기도 같이 바뀐다. 이미지에는 `tts-speak/engines`, `audio.py`만 넣는다 (`.dockerignore`).
+  - 학습과 GPU 메모리가 부딪히지 않게 기본은 CPU. 모델은 하나만 메모리에 두고, 한 번에 하나씩 읽는다.
+  - 맥 도커 CPU: 처음 25초(불러오기 포함), 그다음 문장당 4~8초.
 - 시험 입구 nginx는 `allow.conf`(허용 IP)가 없으면 `deploy.py`가 띄우지 않는다. 서버에 인증이 없기 때문이다.
 - 맥 CPU에서 확인 (2026-12-10): 업로드(zip, 파일+문장) → 검사 → 대기열 순서 → 학습 → zip → 받기. 나쁜 zip(`../`, metadata 없음) 거절.
 

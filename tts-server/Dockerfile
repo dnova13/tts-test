@@ -37,6 +37,8 @@ RUN python -c "import sys,urllib.request,zipfile,io; zipfile.ZipFile(io.BytesIO(
 COPY tts-server/requirements.txt /tmp/server-req.txt
 RUN pip install -r /tmp/server-req.txt && rm /tmp/server-req.txt
 COPY tts-train  /app/tts-train
+COPY tts-speak/engines  /app/tts-speak/engines
+COPY tts-speak/audio.py /app/tts-speak/audio.py
 COPY tts-server /app/tts-server
 
 # 사전 학습 모델(약 5GB)은 이미지에 넣지 않는다. 실행할 때 이 두 곳에 붙인다 (compose.yaml)

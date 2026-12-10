@@ -13,7 +13,7 @@
   .muted { color: var(--muted); font-size: .9rem; }
   section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 12px; }
   label { display: block; margin: 8px 0 4px; }
-  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 6px 8px; }
+  input[type=text], input[type=password], select { width: 100%; box-sizing: border-box; padding: 6px 8px; }
   .tabs label { display: inline-block; margin-right: 16px; }
   table { width: 100%; border-collapse: collapse; margin-top: 8px; }
   th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -63,6 +63,20 @@
   <table><thead><tr><th>이름</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
     <tbody id="jobs"></tbody></table>
   <pre id="logBox" hidden></pre>
+</section>
+
+<h2>3. 들어보기</h2>
+<section>
+  <div class="muted">완료된 모델로 아무 문장이나 읽어 봅니다. 받기 전에 학습이 잘 됐는지 확인하는 용도입니다.
+    녹음에 없던 문장으로 들어보면 과적합(소리가 늘어지거나 뭉개짐)을 알 수 있습니다.</div>
+  <label for="pvJob">모델</label>
+  <select id="pvJob"></select>
+  <label for="pvText">문장 <span class="muted" id="pvCount"></span></label>
+  <input id="pvText" type="text" maxlength="200" value="안녕하세요. 오늘은 날씨가 맑고 바람이 시원하네요.">
+  <div style="margin-top:10px"><button id="pvGo">들어보기</button>
+    <span class="muted">처음 한 번은 모델을 불러오느라 10~30초 걸립니다</span></div>
+  <div class="msg" id="pvMsg"></div>
+  <audio id="pvAudio" controls hidden style="width:100%;margin-top:8px"></audio>
 </section>
 
 <script>
@@ -166,6 +180,7 @@ async function refresh() {
   try {
     const jobs = await (await api("/jobs")).json();
     $("listMsg").textContent = jobs.length ? "" : "아직 작업이 없습니다";
+    fillPreviewJobs(jobs);
     const body = $("jobs"); body.innerHTML = "";
     for (const j of jobs) {
       const tr = document.createElement("tr");
@@ -180,6 +195,42 @@ async function refresh() {
     }
   } catch (e) { $("listMsg").textContent = "목록을 못 불러왔습니다: " + e.message; }
 }
+
+function fillPreviewJobs(jobs) {
+  // 목록이 바뀔 때만 다시 채운다 (고른 모델이 풀리지 않게)
+  const sel = $("pvJob"), done = jobs.filter((j) => j.status === "done");
+  const key = done.map((j) => j.id).join(",");
+  if (sel.dataset.key === key) return;
+  const keep = sel.value; sel.innerHTML = ""; sel.dataset.key = key;
+  for (const j of done) {
+    const o = document.createElement("option"); o.value = j.id;
+    o.textContent = `${j.name} (${when(j.created)})`; sel.appendChild(o);
+  }
+  if (!done.length) { const o = document.createElement("option"); o.textContent = "완료된 모델이 없습니다"; o.value = ""; sel.appendChild(o); }
+  if (done.some((j) => j.id === keep)) sel.value = keep;
+  $("pvGo").disabled = !done.length;
+}
+
+$("pvText").addEventListener("input", () => { $("pvCount").textContent = `${$("pvText").value.length}/200`; });
+$("pvGo").addEventListener("click", async () => {
+  const id = $("pvJob").value, text = $("pvText").value.trim(), msg = $("pvMsg"), go = $("pvGo");
+  if (!id) return;
+  if (!text) { msg.className = "msg bad"; msg.textContent = "문장을 넣으세요"; return; }
+  go.disabled = true; msg.className = "msg"; msg.textContent = "읽는 중...";
+  const started = performance.now();
+  try {
+    const r = await api(`/jobs/${id}/speak`, { method: "POST", headers: { "Content-Type": "application/json" },
+                                               body: JSON.stringify({ text }) });
+    const audio = $("pvAudio"), old = audio.src;
+    audio.src = URL.createObjectURL(await r.blob()); audio.hidden = false; audio.play();
+    if (old) URL.revokeObjectURL(old);
+    const secs = r.headers.get("X-Audio-Seconds"), took = r.headers.get("X-Took-Seconds");
+    const wait = ((performance.now() - started) / 1000).toFixed(1);
+    msg.className = "msg ok";
+    msg.textContent = `소리 ${secs}초 · 읽기 ${took}초 · 기다린 시간 ${wait}초`;
+  } catch (e) { msg.className = "msg bad"; msg.textContent = "실패: " + e.message; }
+  finally { go.disabled = false; }
+});
 
 refresh();
 setInterval(refresh, 3000);  // 몇 초마다 상태를 다시 묻는다 (화면을 다시 열어도 이어서 보임)

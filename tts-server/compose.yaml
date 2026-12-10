@@ -13,6 +13,8 @@ x-common: &common
   env_file:
     - path: .env
       required: false
+  environment:
+    TTS_PREVIEW_URL: http://preview:8100
   volumes:
     - ${TTS_DATA_DIR:-/srv/tts/data}:/data
   restart: unless-stopped
@@ -46,6 +48,21 @@ services:
               count: 1
               capabilities: [gpu]   # GPU는 worker만. 서버에 NVIDIA Container Toolkit 필요
     stop_grace_period: 60s       # 멈출 때 학습 프로세스를 정리할 시간
+
+  # 들어보기: 완성 모델로 문장을 읽는다. api만 부르고 밖에는 열지 않는다. 기본 CPU (학습 GPU와 안 부딪힘)
+  preview:
+    <<: *common
+    command: ["uvicorn", "preview:app", "--host", "0.0.0.0", "--port", "8100"]
+    depends_on: [api]
+    volumes:
+      - ${TTS_DATA_DIR:-/srv/tts/data}:/data
+      - ${TTS_PRETRAINED_DIR:-/srv/tts/models/pretrained_models}:/opt/GPT-SoVITS/GPT_SoVITS/pretrained_models
+      - ${TTS_G2PW_DIR:-/srv/tts/models/G2PWModel}:/opt/GPT-SoVITS/GPT_SoVITS/text/G2PWModel
+    # GPU로 읽으려면 .env 에 TTS_PREVIEW_DEVICE=cuda 를 넣고 아래 주석을 푼다 (GPU 메모리가 학습과 나뉨)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
 
   # 시험용 입구. --profile nginx 를 줄 때만 뜬다. VPN/Access로 바꾸면 빼고 띄운다
   nginx:

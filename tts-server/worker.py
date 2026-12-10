@@ -140,6 +140,7 @@ def run_job(job: dict) -> None:
     # 이전 시도의 중간물은 버리고 처음부터 (GPT-SoVITS 이어서 학습은 불안정)
     storage.remove(storage.work_dir(job_id))
     storage.remove(storage.model_zip(job_id))
+    storage.remove(storage.preview_dir(job_id))
     started = time.time()
     with storage.log_path(job_id).open("a", encoding="utf-8") as logf:
         logf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} 시작 =====\n")
@@ -184,6 +185,7 @@ def cleanup_expired() -> None:
     cutoff = time.time() - settings.MODEL_KEEP_DAYS * 86400
     for job_id in db.expired_before(cutoff):
         storage.remove(storage.model_zip(job_id))
+        storage.remove(storage.preview_dir(job_id))
         db.update(job_id, status="expired")
         log(f"보관 기간 지남 {job_id}")
 

@@ -43,6 +43,11 @@ def model_zip(job_id: str) -> Path:
     return job_dir(job_id) / "model.zip"
 
 
+def preview_dir(job_id: str) -> Path:
+    """들어보기용으로 푼 모델 (model.zip을 지울 때 같이 지운다)."""
+    return job_dir(job_id) / "preview"
+
+
 def log_path(job_id: str) -> Path:
     return job_dir(job_id) / "train.log"
 
