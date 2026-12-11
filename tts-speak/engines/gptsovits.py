@@ -37,6 +37,29 @@ from .base import Audio, Engine
 DEFAULT_REPO = Path(__file__).resolve().parents[2] / "tts-train" / "engines" / "GPT-SoVITS"
 
 
+REF_MAX_SEC = 9.9  # GPT-SoVITS는 참고 음성이 3~10초(16kHz 160000 샘플 미만)여야 한다
+
+
+def _fit_ref(path: Path) -> str:
+    """참고 음성이 10초를 넘으면 앞 REF_MAX_SEC초만 잘라 임시 폴더에 두고 그 경로를 쓴다.
+    긴 녹음을 나눈 조각은 12초까지 나올 수 있다. 문장(ref_text)은 그대로라 끝부분이 조금 어긋날 수 있다."""
+    import soundfile as sf
+
+    info = sf.info(str(path))
+    if info.duration <= REF_MAX_SEC:
+        return str(path)
+    import hashlib
+    import tempfile
+
+    key = hashlib.sha1(f"{path.resolve()}:{path.stat().st_mtime_ns}".encode()).hexdigest()[:12]
+    dst = Path(tempfile.gettempdir()) / f"tts-ref-{key}.wav"
+    if not dst.exists():
+        data, sr = sf.read(str(path), frames=int(REF_MAX_SEC * info.samplerate), always_2d=False)
+        sf.write(str(dst), data, sr)
+    print(f"[참고 음성] {info.duration:.2f}초 → 앞 {REF_MAX_SEC}초만 씀 (엔진 제한 10초)", file=sys.stderr)
+    return str(dst)
+
+
 def _load_with_soundfile(path, *args, **kwargs):
     """torchaudio.load 대신: wav를 soundfile로 읽어 같은 모양((채널, 샘플) float32, 샘플레이트)으로 돌려준다.
 
@@ -96,7 +119,7 @@ class GptSovitsEngine(Engine):
             self.tts.init_vits_weights(str(sovits))
 
         self.lang = spec.get("language", "ko")
-        self.ref_audio = str(self.file("ref_audio"))
+        self.ref_audio = _fit_ref(self.file("ref_audio"))
         self.ref_text = spec.get("ref_text", "")
 
     def speak(self, text: str, lang: str | None = None) -> Audio | None:
