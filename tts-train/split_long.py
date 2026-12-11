@@ -86,6 +86,21 @@ def parse_script(text: str) -> list[Block]:
     return blocks
 
 
+def fit_times(blocks: list[Block], total: float) -> None:
+    """적힌 시각을 녹음 길이에 맞춘다.
+    - 끝 시각이 녹음보다 길면 그 끝 시각은 무시한다 (시작 위치만 보고 녹음 끝까지에서 찾는다).
+      사람이 적은 끝 시각은 틀리기 쉽다 (예: 60초 녹음에 [00:57 ~ 01:02]).
+    - 시작 시각이 녹음 끝을 넘으면 찾을 곳이 없으므로 오류 (조금(ANCHOR_MARGIN 이내) 넘는 것은 녹음 끝 근처로 본다)."""
+    for b in blocks:
+        if b.start is not None:
+            if b.start > total + ANCHOR_MARGIN:
+                raise ScriptError(f"스크립트의 시작 시각({b.start:.0f}초)이 녹음 길이({total:.0f}초)를 넘습니다. "
+                                  "시각을 확인하세요")
+            b.start = min(b.start, max(0.0, total - 0.5))
+        if b.end is not None and (b.end > total or (b.start is not None and b.end <= b.start)):
+            b.end = None
+
+
 def plain_text(text: str) -> str:
     """학습에 쓸 문장: 시각 표시와 메모를 뺀 원문."""
     return " ".join(b.text for b in parse_script(text))
@@ -387,8 +402,7 @@ def plan(src: Path, text: str, lang: str, ffmpeg: str, log=print) -> list[Clip]:
     wave = load_audio(src, ffmpeg)
     total = len(wave) / SR
     blocks = parse_script(text)
-    if blocks[-1].start is not None and blocks[-1].start > total:
-        raise ScriptError(f"스크립트의 시각({blocks[-1].start:.0f}초)이 녹음 길이({total:.0f}초)보다 깁니다")
+    fit_times(blocks, total)
     tokens: list[Token] = []
     for i, b in enumerate(blocks):
         for w in tokenize(b.text, lang):

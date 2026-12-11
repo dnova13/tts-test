@@ -147,7 +147,7 @@ def check(rows: list[tuple[str, str]], wav_dir: Path, min_total: float) -> dict:
         channels.add(ch)
         total += sec
         try:
-            split_long.parse_script(text)  # 시각 표시 형식 확인
+            split_long.fit_times(split_long.parse_script(text), sec)  # 시각 표시 형식·녹음 길이 확인
         except split_long.ScriptError as e:
             fail(f"{name}의 문장: {e}")
         if sec < MIN_SEC:

@@ -90,11 +90,15 @@
 <h2>2. 작업 목록</h2>
 <section>
   <div class="muted" id="listMsg">불러오는 중...</div>
-  <table id="jobTable"><colgroup><col style="width:18%"><col style="width:8%"><col><col style="width:11%">
-    <col style="width:12%"><col style="width:14%"></colgroup>
+  <table id="jobTable"><colgroup><col style="width:16%"><col style="width:7%"><col><col style="width:11%">
+    <col style="width:11%"><col style="width:19%"></colgroup>
     <thead><tr><th>이름</th><th>언어</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
     <tbody id="jobs"></tbody></table>
-  <pre id="logBox" hidden></pre>
+  <div id="logWrap" hidden>
+    <div class="rowtools" style="justify-content:space-between;margin-top:10px">
+      <span class="muted" id="logTitle"></span><button type="button" id="logClose">기록 닫기</button></div>
+    <pre id="logBox"></pre>
+  </div>
 </section>
 
 <h2>3. 들어보기</h2>
@@ -305,17 +309,26 @@ async function download(j) {
   URL.revokeObjectURL(a.href);
 }
 
+let logJob = null;  // 기록 창에 보이는 작업. 같은 작업의 '기록'을 다시 누르면 닫는다
+function closeLog() { $("logWrap").hidden = true; logJob = null; }
+$("logClose").addEventListener("click", closeLog);
+
 async function showLog(j) {
+  if (logJob === j.id && !$("logWrap").hidden) { closeLog(); return; }
+  logJob = j.id;
   const box = $("logBox");
-  box.hidden = false; box.textContent = "기록 불러오는 중...";
+  $("logWrap").hidden = false; $("logTitle").textContent = `기록: ${j.name}`; box.textContent = "기록 불러오는 중...";
   box.textContent = (await (await api(`/jobs/${j.id}/log`)).json()).log || "(기록 없음)";
+  box.scrollTop = box.scrollHeight;  // 끝부분(최근)부터 보이게
 }
 
 async function remove(j) {
   const ask = j.status === "running" ? "학습을 멈출까요?" : j.status === "queued" ? "대기를 취소할까요?"
     : "작업과 모델 파일을 지울까요? 되돌릴 수 없습니다.";
   if (!confirm(ask)) return;
-  await api(`/jobs/${j.id}`, { method: "DELETE" }); refresh();
+  const r = await (await api(`/jobs/${j.id}`, { method: "DELETE" })).json();
+  if (r.result === "deleted" && logJob === j.id) closeLog();  // 지운 작업의 기록 창은 닫는다
+  refresh();
 }
 
 function button(text, fn) {
@@ -350,7 +363,7 @@ async function refresh() {
       }
       const act = document.createElement("td");
       if (j.download) act.appendChild(button("받기", () => download(j)));
-      if (j.status === "failed" || j.status === "running") act.appendChild(button("기록", () => showLog(j)));
+      if (j.status !== "queued") act.appendChild(button("기록", () => showLog(j)));  // 끝난 뒤에도 남긴다
       act.appendChild(button(j.status === "running" || j.status === "queued" ? "취소" : "삭제", () => remove(j)));
       tr.append(...cells, act); body.appendChild(tr);
     }
