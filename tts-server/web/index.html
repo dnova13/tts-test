@@ -26,6 +26,10 @@
   .rowtools button { padding: 2px 10px; font-size: .85rem; }
   textarea.over { outline: 2px dashed var(--run); }
   .s-queued { color: var(--muted); } .s-running { color: var(--run); font-weight: 600; }
+  #jobs td:nth-child(2), #jobs td:nth-child(4), #jobs td:nth-child(5) { white-space: nowrap; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); margin-top: 4px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--run); transition: width .5s; }
+  .barText { font-size: .85rem; font-weight: 400; }
   .s-done { color: var(--ok); font-weight: 600; } .s-failed { color: var(--bad); font-weight: 600; }
   .msg { margin-top: 8px; white-space: pre-wrap; } .msg.bad { color: var(--bad); } .msg.ok { color: var(--ok); }
   pre { max-height: 300px; overflow: auto; font-size: .8rem; background: #8881; padding: 8px; }
@@ -265,6 +269,12 @@ function when(t) {
   return d.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+function remain(sec) {
+  if (sec < 60) return "1분 이내";
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
+}
+
 function statusText(j) {
   if (j.status === "queued") return j.ahead ? `대기 (앞에 ${j.ahead}개)` : "대기 (곧 시작)";
   if (j.status === "running") return j.cancel_requested ? "취소하는 중..." : `학습 중 · ${j.detail || "준비"}`;
@@ -309,6 +319,13 @@ async function refresh() {
       const cells = [j.name, j.language_ko, statusText(j), `${j.clips}개 · ${j.seconds}초`, when(j.created)].map((t) => {
         const td = document.createElement("td"); td.textContent = t; return td; });
       cells[2].className = "s-" + j.status;
+      if (j.status === "running") {  // 진행 막대: 전체 % (추정) + 남은 시간
+        const bar = document.createElement("div"); bar.className = "bar";
+        const fill = document.createElement("div"); fill.style.width = `${j.percent}%`; bar.appendChild(fill);
+        const t = document.createElement("div"); t.className = "barText muted";
+        t.textContent = `${Math.floor(j.percent)}%` + (j.eta_sec != null ? ` · 약 ${remain(j.eta_sec)} 남음` : "");
+        cells[2].append(bar, t);
+      }
       if (j.warnings.length && j.status !== "queued") {  // 나누기에서 뺀 조각 등
         const w = document.createElement("div"); w.className = "muted"; w.textContent = "주의: " + j.warnings.join(" / ");
         cells[2].appendChild(w);

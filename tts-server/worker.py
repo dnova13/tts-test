@@ -43,6 +43,22 @@ STEP_LABELS = {
 }
 
 
+# 단계별 전체 진행률 구간 (%). 윈도우 RTX 5070 기록(준비 45초, SoVITS 2분, GPT 50초)을 바탕으로 한 대략값.
+# SoVITS·GPT는 안쪽 진행(frac)을 받아 구간 안에서 움직이고, 나머지 단계는 시작할 때 구간 앞으로 간다.
+STEP_RANGES = {
+    "check": (0, 1), "split": (1, 8), "convert": (8, 10), "start": (10, 11),
+    "1A": (11, 13), "1B": (13, 16), "1C": (16, 18), "sovits": (18, 70), "gpt": (70, 95),
+    "export": (95, 99), "done": (99, 99),
+}
+
+
+def percent_for(step: str, frac: float | None) -> float | None:
+    if step not in STEP_RANGES:
+        return None
+    lo, hi = STEP_RANGES[step]
+    return round(lo + (hi - lo) * (frac or 0.0), 1)
+
+
 def log(msg: str) -> None:
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
@@ -95,9 +111,15 @@ def run_step(job_id: str, cmd: list[str], logf) -> None:
                     continue
                 step = info.get("step", "")
                 detail = info.get("label") or STEP_LABELS.get(step, "")
-                if "epochs" in info:
+                if "epoch" in info:
+                    detail += f" {info['epoch']}/{info['epochs']}회"
+                elif "epochs" in info:
                     detail += f" ({info['epochs']}회)"
-                db.update(job_id, step=step, detail=detail)
+                fields = {"step": step, "detail": detail}
+                pct = percent_for(step, info.get("frac"))
+                if pct is not None:
+                    fields["percent"] = pct
+                db.update(job_id, **fields)
                 if info.get("warnings") and step != "check":  # 나누기에서 뺀 조각 등 (올릴 때 경고는 이미 있음)
                     db.add_warnings(job_id, info["warnings"])
 
@@ -171,7 +193,8 @@ def run_job(job: dict) -> None:
             return
         logf.write(f"===== 완료 ({time.time() - started:.0f}초) =====\n")
 
-    db.update(job_id, status="done", step="done", detail=f"완료 ({time.time() - started:.0f}초)", finished=time.time())
+    db.update(job_id, status="done", step="done", detail=f"완료 ({time.time() - started:.0f}초)", percent=100,
+              finished=time.time())
     if not settings.KEEP_WORK:
         # 목소리 원본과 수 GB 중간물은 지우고 모델 zip만 남긴다
         storage.remove(storage.upload_dir(job_id))

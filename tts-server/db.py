@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     clips     INTEGER NOT NULL DEFAULT 0,
     seconds   REAL NOT NULL DEFAULT 0,
     language  TEXT NOT NULL DEFAULT 'ko',  -- 녹음 언어 (ko, ja, en)
+    percent   REAL NOT NULL DEFAULT 0,     -- 전체 진행률 추정 (0~100)
     attempts  INTEGER NOT NULL DEFAULT 0,
     cancel    INTEGER NOT NULL DEFAULT 0,
     created   REAL NOT NULL,
@@ -55,6 +56,8 @@ def init() -> None:
         cols = {r["name"] for r in con.execute("PRAGMA table_info(jobs)")}
         if "language" not in cols:
             con.execute("ALTER TABLE jobs ADD COLUMN language TEXT NOT NULL DEFAULT 'ko'")
+        if "percent" not in cols:
+            con.execute("ALTER TABLE jobs ADD COLUMN percent REAL NOT NULL DEFAULT 0")
 
 
 def create(job_id: str, name: str, clips: int, seconds: float, warnings: str, language: str) -> None:
@@ -115,7 +118,8 @@ def claim_next() -> dict | None:
             con.execute("COMMIT")
             return None
         con.execute(
-            "UPDATE jobs SET status='running', step='', detail='', error='', started=?, attempts=attempts+1 WHERE id=?",
+            "UPDATE jobs SET status='running', step='', detail='', error='', percent=0, started=?, attempts=attempts+1"
+            " WHERE id=?",
             (time.time(), row["id"]),
         )
         con.execute("COMMIT")
@@ -134,7 +138,7 @@ def recover_interrupted() -> list[str]:
                 con.execute("UPDATE jobs SET status='failed', error=?, finished=? WHERE id=?",
                             ("학습 도중 서버가 여러 번 멈췄습니다", time.time(), r["id"]))
             else:
-                con.execute("UPDATE jobs SET status='queued', step='', detail='' WHERE id=?", (r["id"],))
+                con.execute("UPDATE jobs SET status='queued', step='', detail='', percent=0 WHERE id=?", (r["id"],))
         return [r["id"] for r in rows]
 
 

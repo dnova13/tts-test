@@ -83,7 +83,7 @@ $TTS_TRAIN_PYTHON -m uvicorn preview:app --host 127.0.0.1 --port 8100   # 터미
 |---|---|
 | `GET /languages` | 고를 수 있는 언어 (화면 순서: 한국어, 일본어, 영어) |
 | `POST /jobs` | `archive`(zip) 또는 `files`+`texts`(같은 순서), `name`, `language`(ko/ja/en, 기본 ko) → 검사 → 작업 등록 |
-| `GET /jobs` | 목록 (상태, 대기 순번 `ahead`, 단계 `detail`, 실패 이유) |
+| `GET /jobs` | 목록 (상태, 대기 순번 `ahead`, 단계 `detail`, 진행률 `percent`(추정), 남은 시간 `eta_sec`(20% 넘어서부터), 실패 이유) |
 | `GET /jobs/{id}` | 작업 하나 |
 | `GET /jobs/{id}/log` | 학습 기록 끝부분 |
 | `GET /jobs/{id}/model` | 완성 모델 zip |

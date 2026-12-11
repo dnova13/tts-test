@@ -41,10 +41,19 @@ def public(job: dict) -> dict:
         "warnings": [w for w in job["warnings"].split("\n") if w],
         "clips": job["clips"], "seconds": job["seconds"], "ahead": job["ahead"],
         "language": job["language"], "language_ko": settings.LANGUAGES.get(job["language"], job["language"]),
+        "percent": job["percent"], "eta_sec": eta(job),
         "cancel_requested": bool(job["cancel"]),
         "created": job["created"], "started": job["started"], "finished": job["finished"],
         "download": job["status"] == "done",
     }
+
+
+def eta(job: dict) -> int | None:
+    """남은 시간 대략값 (초). 지금까지 걸린 시간과 진행률로 계산한다. 앞 단계는 진행률이 고르지 않아 20% 넘어서부터."""
+    if job["status"] != "running" or not job["started"] or job["percent"] < 20:
+        return None
+    elapsed = time.time() - job["started"]
+    return int(elapsed * (100 - job["percent"]) / job["percent"])
 
 
 def clean_name(name: str) -> str:

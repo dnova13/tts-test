@@ -24,11 +24,14 @@ GPU: NVIDIA가 있으면 GPT-SoVITS가 알아서 cuda를 쓴다. 맥은 CPU로 �
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,13 +81,69 @@ def cuda_available(python: str) -> bool:
     return subprocess.run([python, "-c", code], capture_output=True).returncode == 0
 
 
-def run(python: str, script: str, repo: Path, env: dict[str, str], args: list[str] | None = None) -> None:
-    """GPT-SoVITS 스크립트를 저장소 루트에서 실행한다. 실패하면 멈춘다."""
-    print(f"\n▶ {script} {' '.join(args or [])}")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def run(python: str, script: str, repo: Path, env: dict[str, str], args: list[str] | None = None,
+        watch=None) -> None:
+    """GPT-SoVITS 스크립트를 저장소 루트에서 실행한다. 실패하면 멈춘다.
+    출력은 그대로 내보내고, watch가 있으면 줄마다(진행 막대의 \r 갱신 포함) 넘겨 진행률을 읽게 한다."""
+    print(f"\n▶ {script} {' '.join(args or [])}", flush=True)
     full_env = {**os.environ, **env, "PYTHONPATH": os.pathsep.join([str(repo), str(repo / "GPT_SoVITS")])}
-    result = subprocess.run([python, "-s", script, *(args or [])], cwd=repo, env=full_env)
-    if result.returncode != 0:
-        fail(f"{script} 실패 (종료 코드 {result.returncode})")
+    proc = subprocess.Popen([python, "-s", script, *(args or [])], cwd=repo, env=full_env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    pending = ""
+    assert proc.stdout is not None
+    while chunk := proc.stdout.read1(65536):  # type: ignore[attr-defined]
+        text = ANSI.sub("", decoder.decode(chunk))
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        if watch:
+            parts = re.split(r"[\r\n]", pending + text)
+            pending = parts.pop()
+            for line in parts:
+                watch(line)
+    if proc.wait() != 0:
+        fail(f"{script} 실패 (종료 코드 {proc.returncode})")
+
+
+class EpochWatch:
+    """학습 출력에서 몇 번째 반복(epoch)의 몇 번째 묶음인지 읽어 @progress로 낸다 (몇 초에 한 번).
+    SoVITS(s2_train): tqdm 막대 "12/50 [" + 반복 끝 "====> Epoch: 3"
+    GPT(s1_train, Lightning): "Epoch 3/14 ━━━ 20/50" (반복 번호는 0부터)"""
+    EVERY_SEC = 3.0
+
+    def __init__(self, show: bool, step: str, label: str, epochs: int) -> None:
+        self.show, self.step, self.label, self.epochs = show, step, label, epochs
+        self.started = step == "gpt"  # SoVITS는 "start training" 전의 데이터 검사 막대를 무시한다
+        self.done, self.last_emit, self.last_epoch = 0, 0.0, -1
+
+    def __call__(self, line: str) -> None:
+        if "start training from epoch" in line:
+            self.started = True
+            return
+        if not self.started:
+            return
+        if m := re.search(r"====> Epoch: (\d+)", line):
+            self.done = int(m.group(1))
+            self.emit(self.done, 0, 1, force=True)
+        elif self.step == "gpt" and (m := re.search(r"Epoch (\d+)/(\d+)\D+?(\d+)/(\d+)", line)):
+            self.emit(int(m.group(1)), int(m.group(3)), int(m.group(4)))
+        elif self.step == "sovits" and (m := re.search(r"(\d+)/(\d+) \[", line)):
+            self.emit(self.done, int(m.group(1)), int(m.group(2)))
+
+    def emit(self, epochs_done: int, i: int, n: int, force: bool = False) -> None:
+        frac = min(1.0, (epochs_done + (i / n if n else 0)) / max(1, self.epochs))
+        epoch = min(self.epochs, epochs_done + (0 if force else 1))
+        now = time.time()
+        if not force and epoch == self.last_epoch and now - self.last_emit < self.EVERY_SEC:
+            return
+        self.last_emit, self.last_epoch = now, epoch
+        # 진행 막대(tqdm)는 줄바꿈 없이 \r로만 갱신한다. 워커는 '@progress'로 시작하는 줄만 읽으므로 줄을 바꾼다
+        if self.show:
+            sys.stdout.write("\n")
+        progress(self.show, self.step, label=self.label, epochs=self.epochs, epoch=epoch, frac=round(frac, 3))
 
 
 def merge_parts(opt_dir: Path, pattern: str, merged: str, header: str | None = None) -> None:
@@ -150,7 +209,8 @@ def step_sovits(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path, sovits_d
     (opt_dir / f"logs_s2_{a.version}").mkdir(parents=True, exist_ok=True)
     cfg_path = tmp / "tmp_s2.json"
     cfg_path.write_text(json.dumps(data), encoding="utf-8")
-    run(a.python, "GPT_SoVITS/s2_train.py", repo, {"version": a.version}, ["--config", str(cfg_path)])
+    run(a.python, "GPT_SoVITS/s2_train.py", repo, {"version": a.version}, ["--config", str(cfg_path)],
+        watch=EpochWatch(a.progress == "json", "sovits", "SoVITS 학습", a.sovits_epochs))
 
 
 def step_gpt(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path, gpt_dir: Path) -> None:
@@ -174,8 +234,10 @@ def step_gpt(a, repo: Path, opt_dir: Path, is_half: bool, tmp: Path, gpt_dir: Pa
     cfg_path.write_text(yaml.dump(data, default_flow_style=False), encoding="utf-8")
     # 윈도우: s1_train.py가 GPU 1개에도 DDP(gloo)를 써서 죽는다 → 단일 GPU 실행기로 감싼다
     script = str(S1_SINGLE) if sys.platform == "win32" else "GPT_SoVITS/s1_train.py"
+    # FORCE_COLOR: 진행 막대(rich)가 파이프로 내보낼 때도 중간 진행을 찍게 한다 (색 코드는 run()이 지움)
     run(a.python, script, repo,
-        {"version": a.version, "hz": "25hz", "_CUDA_VISIBLE_DEVICES": "0"}, ["--config_file", str(cfg_path)])
+        {"version": a.version, "hz": "25hz", "_CUDA_VISIBLE_DEVICES": "0", "FORCE_COLOR": "1"},
+        ["--config_file", str(cfg_path)], watch=EpochWatch(a.progress == "json", "gpt", "GPT 학습", a.gpt_epochs))
 
 
 def latest(folder: Path, prefix: str, suffix: str) -> Path:
