@@ -41,7 +41,8 @@ class Engine:
             raise FileNotFoundError(f"모델 파일이 없습니다: {path}")
         return path
 
-    def speak(self, text: str) -> Audio | None:
+    def speak(self, text: str, lang: str | None = None) -> Audio | None:
+        """lang: 읽을 글의 언어 (ko, ja ...). 없으면 모델 언어. 지원하지 않는 엔진은 무시한다."""
         raise NotImplementedError
 
     def stop(self) -> None:

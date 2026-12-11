@@ -96,6 +96,7 @@ python speak.py                  # 컴퓨터 내장 목소리 (models/system)
 python speak.py --list           # 모델 목록
 python speak.py myvoice          # models/myvoice
 python speak.py myvoice --save out   # 만든 소리를 out/에 wav로도 저장
+python speak.py myvoice --lang ko    # 읽을 글의 언어 (ko/ja/en, 기본: 모델이 학습한 언어. GPT-SoVITS만)
 ```
 
 - `/q` 또는 Ctrl+C(입력 중)로 끝낸다. 읽는 중 Ctrl+C는 멈춤.

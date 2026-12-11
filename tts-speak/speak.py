@@ -5,6 +5,7 @@
   python speak.py myvoice         # models/myvoice
   python speak.py --list          # 쓸 수 있는 모델 목록
   python speak.py myvoice --save out   # 만든 소리를 out/ 에 wav로도 저장
+  python speak.py myvoice --lang ja    # 읽을 글의 언어 (기본: 모델 언어. GPT-SoVITS만)
 
 입력 중 명령:
   /q          끝내기
@@ -56,6 +57,7 @@ def main() -> None:
     ap.add_argument("model", nargs="?", default="system", help="models/ 안의 폴더 이름 (기본: system)")
     ap.add_argument("--list", action="store_true", help="모델 목록")
     ap.add_argument("--save", metavar="DIR", help="만든 소리를 이 폴더에 wav로도 저장")
+    ap.add_argument("--lang", choices=["ko", "ja", "en"], help="읽을 글의 언어 (기본: 모델 언어. GPT-SoVITS만)")
     args = ap.parse_args()
 
     if args.list:
@@ -88,7 +90,7 @@ def main() -> None:
 
         started = time.perf_counter()
         try:
-            audio = engine.speak(text)
+            audio = engine.speak(text, args.lang)
         except KeyboardInterrupt:
             engine.stop()
             print("  ■ 멈춤")

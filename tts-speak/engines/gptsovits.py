@@ -9,7 +9,7 @@ model.json 예:
 {
   "engine": "gptsovits",
   "engine_repo": "../../../tts-train/engines/GPT-SoVITS",
-  "language": "ko",
+  "language": "ko",              ← 참고 음성(학습 녹음)의 언어. ko, ja, en
   "gpt": "myvoice-e15.ckpt",
   "sovits": "myvoice_e8.pth",
   "ref_audio": "ref.wav",
@@ -17,6 +17,9 @@ model.json 예:
   "device": "cpu"
 }
 gpt·sovits를 빼면 GPT-SoVITS 기본 사전 학습 모델(v2)로 참고 음성을 흉내 낸다.
+
+읽을 글의 언어는 따로 줄 수 있다 (speak(text, lang="ko")). 일본어로 학습한 목소리로 한국어를 읽게 하는 식.
+목소리는 그대로지만, 학습하지 않은 언어는 억양·발음이 덜 자연스럽다.
 
 GPT-SoVITS의 TTS_infer_pack(공식 api_v2.py가 쓰는 것)을 같은 프로세스에서 부른다.
 아직 실제 모델로 시험하지 않았다. 버전에 따라 함수 이름이 다를 수 있다.
@@ -96,12 +99,12 @@ class GptSovitsEngine(Engine):
         self.ref_audio = str(self.file("ref_audio"))
         self.ref_text = spec.get("ref_text", "")
 
-    def speak(self, text: str) -> Audio | None:
+    def speak(self, text: str, lang: str | None = None) -> Audio | None:
         import numpy as np
 
         inputs = {
             "text": text,
-            "text_lang": self.lang,
+            "text_lang": lang or self.lang,  # 읽을 글의 언어
             "ref_audio_path": self.ref_audio,
             "prompt_text": self.ref_text,
             "prompt_lang": self.lang,

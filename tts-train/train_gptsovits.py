@@ -189,7 +189,7 @@ def step_export(a, repo: Path, list_path: Path, paths: Paths) -> None:
     sovits = latest(paths.sovits_dir, f"{a.voice}_", ".pth")
     gpt = latest(paths.gpt_dir, f"{a.voice}-", ".ckpt")
 
-    # 참고 음성: 지정한 것, 없으면 학습 목록의 첫 녹음
+    # 참고 음성: 지정한 것, 없으면 학습 목록의 첫 녹음. 언어는 학습 목록에 적힌 것 (prepare_data --language)
     first = list_path.read_text(encoding="utf-8").splitlines()[0].split("|")
     ref_audio = Path(a.ref_audio) if a.ref_audio else Path(first[0])
     ref_text = a.ref_text or first[3]
@@ -205,7 +205,7 @@ def step_export(a, repo: Path, list_path: Path, paths: Paths) -> None:
         "format": MODEL_FORMAT,
         "engine": "gptsovits",
         "engine_repo": Path(os.path.relpath(repo, dst)).as_posix(),
-        "language": "ko",
+        "language": first[2],  # 참고 음성(=학습 녹음)의 언어. 읽을 글의 언어는 실행할 때 따로 고를 수 있다
         "gpt": gpt.name,
         "sovits": sovits.name,
         "ref_audio": "ref.wav",

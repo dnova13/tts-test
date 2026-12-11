@@ -37,7 +37,7 @@ CLEANUP_EVERY_SEC = 3600
 VOICE = "voice"       # 학습 안에서 쓰는 이름. 작업 폴더가 따로라 모두 같아도 된다
 
 STEP_LABELS = {
-    "check": "녹음 검사", "convert": "녹음 변환", "start": "학습 준비",
+    "check": "녹음 검사", "split": "긴 녹음 나누기", "convert": "녹음 변환", "start": "학습 준비",
     "1A": "글 특징", "1B": "소리 특징", "1C": "소리 토큰",
     "sovits": "SoVITS 학습", "gpt": "GPT 학습", "export": "모델 묶기", "done": "마무리",
 }
@@ -55,12 +55,14 @@ class StepFailed(Exception):
     pass
 
 
-def commands(job_id: str) -> list[list[str]]:
+def commands(job: dict) -> list[list[str]]:
+    job_id = job["id"]
     py, train = settings.TRAIN_PYTHON, settings.TRAIN_DIR
     work = storage.work_dir(job_id)
     return [
         [py, "-u", str(train / "prepare_data.py"), "--data", str(storage.upload_dir(job_id)),
-         "--speaker", VOICE, "--work", str(work / "prepared"), "--engine", "gptsovits", "--progress", "json"],
+         "--speaker", VOICE, "--work", str(work / "prepared"), "--engine", "gptsovits",
+         "--language", job["language"], "--progress", "json"],
         [py, "-u", str(train / "train_gptsovits.py"), "--voice", VOICE, "--python", py,
          "--prepared", str(work / "prepared" / "gptsovits"), "--work", str(work / "train"),
          "--out", str(work / "model"), "--zip", str(storage.model_zip(job_id)),
@@ -96,6 +98,8 @@ def run_step(job_id: str, cmd: list[str], logf) -> None:
                 if "epochs" in info:
                     detail += f" ({info['epochs']}회)"
                 db.update(job_id, step=step, detail=detail)
+                if info.get("warnings") and step != "check":  # 나누기에서 뺀 조각 등 (올릴 때 경고는 이미 있음)
+                    db.add_warnings(job_id, info["warnings"])
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
@@ -136,7 +140,8 @@ def kill(proc: subprocess.Popen) -> None:
 
 def run_job(job: dict) -> None:
     job_id = job["id"]
-    log(f"시작 {job_id} ({job['name']}, {job['clips']}개 {job['seconds']}초, {job['attempts'] + 1}번째 시도)")
+    log(f"시작 {job_id} ({job['name']}, {job['language']}, {job['clips']}개 {job['seconds']}초, "
+        f"{job['attempts'] + 1}번째 시도)")
     # 이전 시도의 중간물은 버리고 처음부터 (GPT-SoVITS 이어서 학습은 불안정)
     storage.remove(storage.work_dir(job_id))
     storage.remove(storage.model_zip(job_id))
@@ -145,7 +150,7 @@ def run_job(job: dict) -> None:
     with storage.log_path(job_id).open("a", encoding="utf-8") as logf:
         logf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} 시작 =====\n")
         try:
-            for cmd in commands(job_id):
+            for cmd in commands(job):
                 run_step(job_id, cmd, logf)
             if not storage.model_zip(job_id).exists():
                 raise StepFailed("모델 zip이 만들어지지 않았습니다")

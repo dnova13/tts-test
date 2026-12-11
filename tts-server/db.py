@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     warnings  TEXT NOT NULL DEFAULT '',
     clips     INTEGER NOT NULL DEFAULT 0,
     seconds   REAL NOT NULL DEFAULT 0,
+    language  TEXT NOT NULL DEFAULT 'ko',  -- 녹음 언어 (ko, ja, en)
     attempts  INTEGER NOT NULL DEFAULT 0,
     cancel    INTEGER NOT NULL DEFAULT 0,
     created   REAL NOT NULL,
@@ -50,13 +51,18 @@ def init() -> None:
     with connect() as con:
         con.execute("PRAGMA journal_mode=WAL")  # API가 읽는 동안 워커가 쓸 수 있게
         con.executescript(SCHEMA)
+        # 언어 칸이 생기기 전에 만든 DB에 칸을 더한다 (그 작업들은 한국어)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(jobs)")}
+        if "language" not in cols:
+            con.execute("ALTER TABLE jobs ADD COLUMN language TEXT NOT NULL DEFAULT 'ko'")
 
 
-def create(job_id: str, name: str, clips: int, seconds: float, warnings: str) -> None:
+def create(job_id: str, name: str, clips: int, seconds: float, warnings: str, language: str) -> None:
     with connect() as con:
         con.execute(
-            "INSERT INTO jobs (id, owner, name, status, clips, seconds, warnings, created) VALUES (?,?,?,?,?,?,?,?)",
-            (job_id, settings.OWNER, name, "queued", clips, seconds, warnings, time.time()),
+            "INSERT INTO jobs (id, owner, name, status, clips, seconds, warnings, language, created)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (job_id, settings.OWNER, name, "queued", clips, seconds, warnings, language, time.time()),
         )
 
 
@@ -87,6 +93,17 @@ def update(job_id: str, **fields) -> None:
     keys = ", ".join(f"{k}=?" for k in fields)
     with connect() as con:
         con.execute(f"UPDATE jobs SET {keys} WHERE id=?", (*fields.values(), job_id))
+
+
+def add_warnings(job_id: str, warnings: list[str]) -> None:
+    """학습 중에 생긴 경고를 더한다 (같은 문장은 한 번만)."""
+    with connect() as con:
+        row = con.execute("SELECT warnings FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            return
+        have = [w for w in row["warnings"].split("\n") if w]
+        merged = have + [w for w in warnings if w not in have]
+        con.execute("UPDATE jobs SET warnings=? WHERE id=?", ("\n".join(merged), job_id))
 
 
 def claim_next() -> dict | None:

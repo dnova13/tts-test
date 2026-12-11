@@ -52,7 +52,7 @@ class SystemEngine(Engine):
         env = dict(os.environ, TTS_RATE=str(self.spec.get("win_rate", 0)))  # -10 ~ 10
         return [self.ps, "-NoProfile", "-Command", WIN_SCRIPT], env
 
-    def speak(self, text: str) -> Audio | None:
+    def speak(self, text: str, lang: str | None = None) -> Audio | None:
         cmd, env = self._command()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, env=env)
         try:

@@ -69,6 +69,10 @@ python prepare_data.py            # 두 엔진 모두 정리
 ```
 
 - 목록에 절대 경로가 들어간다. 컴퓨터를 옮기면 다시 실행한다.
+- 15초가 넘는 녹음은 스크립트에 맞춰 자동으로 나눈다 (`split_long.py`: 강제 정렬 → 쉬는 곳에서 자르기 → 받아쓰기 대조).
+  문장 앞에 `[mm:ss]`·`[hh:mm:ss ~ hh:mm:ss]` 시각을 적으면 더 정확하다. 받아쓰기 대조는 faster-whisper가 있을 때만 한다.
+- 녹음 언어는 `--language ko|ja|en` (기본: `config.toml`의 엔진별 `language` = 한국어). 한 녹음 묶음은 한 언어로만.
+  학습한 언어는 `model.json`의 `language`로 내보내진다.
 - WSL2에서 MeloTTS를 쓸 때는 WSL2 안에서 `--engine melo`로 실행해야 경로가 맞는다.
 
 ### 4. 학습

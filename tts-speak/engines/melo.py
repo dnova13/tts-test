@@ -73,7 +73,7 @@ class MeloEngine(Engine):
             raise ValueError(f"화자 '{name}'이 없습니다. 있는 것: {list(speakers)}")
         self.speaker_id = speakers[name]
 
-    def speak(self, text: str) -> Audio | None:
+    def speak(self, text: str, lang: str | None = None) -> Audio | None:
         # output_path가 없으면 소리 데이터를 돌려준다
         samples = self.tts.tts_to_file(text, self.speaker_id, None,
                                        speed=float(self.spec.get("speed", 1.0)), quiet=True)

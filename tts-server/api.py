@@ -40,6 +40,7 @@ def public(job: dict) -> dict:
         "step": job["step"], "detail": job["detail"], "error": job["error"],
         "warnings": [w for w in job["warnings"].split("\n") if w],
         "clips": job["clips"], "seconds": job["seconds"], "ahead": job["ahead"],
+        "language": job["language"], "language_ko": settings.LANGUAGES.get(job["language"], job["language"]),
         "cancel_requested": bool(job["cancel"]),
         "created": job["created"], "started": job["started"], "finished": job["finished"],
         "download": job["status"] == "done",
@@ -61,14 +62,29 @@ def health() -> dict:
     return {"ok": True}
 
 
+@app.get("/languages")
+def languages() -> list[dict]:
+    """고를 수 있는 언어 (화면에 보일 순서)."""
+    return [{"code": k, "name": v} for k, v in settings.LANGUAGES.items()]
+
+
+def check_language(code: str) -> str:
+    if code not in settings.LANGUAGES:
+        raise HTTPException(400, f"언어는 {', '.join(settings.LANGUAGES)} 중 하나입니다")
+    return code
+
+
 @app.post("/jobs")
 def create_job(
     name: str = Form(default=""),
+    language: str = Form(default="ko"),
     archive: UploadFile | None = File(default=None),
     files: list[UploadFile] = File(default=[]),
     texts: list[str] = Form(default=[]),
 ) -> dict:
-    """zip 하나(archive) 또는 소리 파일들(files) + 문장들(texts, 같은 순서)을 받는다."""
+    """zip 하나(archive) 또는 소리 파일들(files) + 문장들(texts, 같은 순서)을 받는다.
+    language: 녹음 언어 (ko, ja, en). 한 작업은 한 언어로만 학습한다."""
+    check_language(language)
     job_id = str(uuid.uuid4())
     storage.job_dir(job_id).mkdir(parents=True)
     try:
@@ -87,7 +103,8 @@ def create_job(
     except Exception:
         storage.remove(storage.job_dir(job_id))
         raise
-    db.create(job_id, clean_name(label), summary["clips"], summary["seconds"], "\n".join(summary["warnings"]))
+    db.create(job_id, clean_name(label), summary["clips"], summary["seconds"], "\n".join(summary["warnings"]),
+              language)
     return public(db.get(job_id))
 
 
@@ -133,6 +150,7 @@ def download(job_id: str) -> FileResponse:
 
 class SpeakIn(BaseModel):
     text: str
+    lang: str | None = None  # 읽을 글의 언어. 없으면 학습한 언어
 
 
 @app.post("/jobs/{job_id}/speak")
@@ -144,9 +162,10 @@ def speak(job_id: str, body: SpeakIn) -> Response:
     text = " ".join(body.text.split())
     if not text or len(text) > settings.PREVIEW_MAX_CHARS:
         raise HTTPException(400, f"문장은 1~{settings.PREVIEW_MAX_CHARS}자로 넣으세요")
+    lang = check_language(body.lang) if body.lang else job["language"]
     req = urllib.request.Request(
         f"{settings.PREVIEW_URL}/speak", method="POST",
-        data=json.dumps({"job_id": job_id, "text": text}).encode(),
+        data=json.dumps({"job_id": job_id, "text": text, "lang": lang}).encode(),
         headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=300) as r:  # 처음엔 모델 불러오기로 오래 걸림

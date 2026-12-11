@@ -51,3 +51,5 @@ PREVIEW_MAX_CHARS = _int("TTS_PREVIEW_MAX_CHARS", 200)
 MAX_ATTEMPTS = 3          # 서버가 학습 도중 꺼졌을 때 다시 시도하는 횟수
 AUDIO_EXTS = {".wav", ".m4a", ".mp3", ".flac", ".ogg"}
 OWNER = "me"              # 지금은 혼자 쓴다. 공개할 때 로그인 사용자 ID로 바꾼다
+# 학습·읽기 언어 (GPT-SoVITS 언어 코드 → 화면 이름). 화면에 이 순서로 보인다. 섞인 언어 자동 판별(auto)은 쓰지 않는다
+LANGUAGES = {"ko": "한국어", "ja": "일본어", "en": "영어"}

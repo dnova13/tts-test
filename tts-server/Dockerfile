@@ -33,6 +33,12 @@ RUN grep -v -- '--no-binary' requirements.txt > /tmp/req.txt \
 ARG NLTK_URL=https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/nltk_data.zip
 RUN python -c "import sys,urllib.request,zipfile,io; zipfile.ZipFile(io.BytesIO(urllib.request.urlopen('${NLTK_URL}').read())).extractall(sys.prefix)"
 
+# 3-1) 일본어 발음 사전 (OpenJTalk, 약 100MB). 없으면 pyopenjtalk가 처음 쓸 때 패키지 폴더에 받으려 하는데,
+#      컨테이너는 root가 아니라 쓰기 권한이 없어 일본어 학습·읽기가 실패한다. 공식 install.sh와 같은 곳에서 받는다
+ARG OPENJTALK_URL=https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/open_jtalk_dic_utf_8-1.11.tar.gz
+RUN python -c "import os,io,tarfile,urllib.request,pyopenjtalk; d=os.path.dirname(pyopenjtalk.__file__); tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen('${OPENJTALK_URL}').read())).extractall(d, filter='data')" \
+    && python -c "import pyopenjtalk; print(pyopenjtalk.g2p('こんにちは'))"
+
 # 4) 서버 패키지와 우리 코드
 COPY tts-server/requirements.txt /tmp/server-req.txt
 RUN pip install -r /tmp/server-req.txt && rm /tmp/server-req.txt

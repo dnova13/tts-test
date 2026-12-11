@@ -8,15 +8,22 @@
   metadata.csv  "파일이름|문장" 한 줄에 하나. '#'로 시작하는 줄은 무시
   wavs/         녹음 파일 (wav 권장. m4a·mp3 등도 ffmpeg가 있으면 됨)
 
+  15초보다 긴 녹음은 스크립트에 맞춰 조각으로 나눈다 (split_long.py: 강제 정렬 → 쉬는 곳에서 자르기 → 받아쓰기 대조).
+  문장에 시각을 적으면 더 정확하다:  [00:05] 문장 / [00:05 ~ 00:10] 문장 / [01:02:03] 문장 (hh:mm:ss 또는 mm:ss)
+  ( ) 안과 시각이 아닌 [ ]는 메모로 보고 학습 문장에서 뺀다.
+
 출력 (output/<엔진>/<화자>/, --work 폴더를 주면 <폴더>/<엔진>/):
   wavs/               모노, 엔진 샘플레이트, 16비트 wav (ffmpeg 필요)
-  gptsovits: train.list     "wav경로|화자|ko|문장"
-  melo:      metadata.list  "wav경로|화자|KR|문장"
+  gptsovits: train.list     "wav경로|화자|ko|문장"   (일본어 ja, 영어 en)
+  melo:      metadata.list  "wav경로|화자|KR|문장"   (일본어 JP, 영어 EN)
+
+녹음 언어: --language ko|ja|en (기본: config.toml의 엔진별 language). 한 녹음 묶음은 한 언어로만.
 
 사용:
   python prepare_data.py --voice nishow                  # 두 엔진 모두
   python prepare_data.py --voice nishow --engine gptsovits
   python prepare_data.py --voice nishow --check          # 변환 없이 검사만
+  python prepare_data.py --voice mio --language ja       # 일본어 녹음
 
 서버 워커가 부를 때 (작업마다 폴더를 따로 준다):
   python prepare_data.py --data <작업>/upload --work <작업>/work/prepared --engine gptsovits --progress json
@@ -33,10 +40,24 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
+import split_long
 from common import ENGINES, ROOT, fail, find_exe, load_config, progress, rel
 
 LIST_NAMES = {"gptsovits": "train.list", "melo": "metadata.list"}
-MIN_SEC, MAX_SEC = 1.0, 15.0
+# 녹음 언어 → 엔진별 언어 코드. 섞인 언어 자동 판별(auto)은 쓰지 않는다 (한자 일본어를 중국어로 잘못 봄)
+LANGUAGES = ("ko", "ja", "en")
+LANG_CODES = {"gptsovits": {"ko": "ko", "ja": "ja", "en": "en"}, "melo": {"ko": "KR", "ja": "JP", "en": "EN"}}
+MIN_SEC, MAX_SEC = 1.0, split_long.MAX_SEC
+
+
+@dataclass
+class Item:
+    """학습 목록 한 줄이 될 소리. 긴 녹음을 나눈 조각이면 start·end가 있다."""
+    src: Path
+    out_name: str
+    text: str
+    start: float | None = None
+    end: float | None = None
 
 
 @dataclass
@@ -120,26 +141,32 @@ def check(rows: list[tuple[str, str]], wav_dir: Path, min_total: float) -> dict:
     short, long_ = [], []
     rates: set[int] = set()
     channels: set[int] = set()
-    for name, _ in rows:
+    for name, text in rows:
         sr, ch, sec = audio_info(wav_dir / name)
         rates.add(sr)
         channels.add(ch)
         total += sec
+        try:
+            split_long.parse_script(text)  # 시각 표시 형식 확인
+        except split_long.ScriptError as e:
+            fail(f"{name}의 문장: {e}")
         if sec < MIN_SEC:
             short.append(name)
         if sec > MAX_SEC:
+            if sec > split_long.MAX_LONG_SEC:
+                fail(f"녹음이 너무 깁니다: {name} ({sec / 60:.0f}분). 하나에 {split_long.MAX_LONG_SEC // 60}분 이하로 올리세요")
             long_.append(name)
 
     print(f"문장 {len(rows)}개, 녹음 합계 {total / 60:.1f}분 ({total:.1f}초), 샘플레이트 {sorted(rates)}, 채널 {sorted(channels)}")
     if short:
         print(f"  ! {MIN_SEC:.0f}초보다 짧음 {len(short)}개: {', '.join(short[:5])}")
     if long_:
-        print(f"  ! {MAX_SEC:.0f}초보다 김 {len(long_)}개 (나눠서 녹음 권장): {', '.join(long_[:5])}")
+        print(f"  ! {MAX_SEC:.0f}초보다 김 {len(long_)}개 (학습 전에 스크립트에 맞춰 나눔): {', '.join(long_[:5])}")
     warnings = []
     if short:
         warnings.append(f"{MIN_SEC:.0f}초보다 짧은 녹음 {len(short)}개")
     if long_:
-        warnings.append(f"{MAX_SEC:.0f}초보다 긴 녹음 {len(long_)}개")
+        warnings.append(f"{MAX_SEC:.0f}초보다 긴 녹음 {len(long_)}개 (학습 전에 스크립트에 맞춰 자동으로 나눔)")
     if total < 60:
         print("  ! 녹음이 1분보다 적습니다. 학습은 되지만 효과가 작고, 외워 버릴(과적합) 수 있습니다")
         warnings.append("녹음이 1분보다 적음 (과적합 가능)")
@@ -148,9 +175,11 @@ def check(rows: list[tuple[str, str]], wav_dir: Path, min_total: float) -> dict:
     return {"clips": len(rows), "seconds": round(total, 1), "warnings": warnings}
 
 
-def convert(src: Path, dst: Path, sample_rate: int, ffmpeg: str) -> None:
+def convert(src: Path, dst: Path, sample_rate: int, ffmpeg: str,
+            start: float | None = None, end: float | None = None) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", str(src),
+    span = ["-ss", f"{start:.3f}", "-to", f"{end:.3f}"] if start is not None else []
+    cmd = [ffmpeg, "-y", "-loglevel", "error", *span, "-i", str(src),
            "-ac", "1", "-ar", str(sample_rate), "-sample_fmt", "s16", str(dst)]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -161,22 +190,71 @@ def out_wav_name(name: str) -> str:
     return Path(name).stem + ".wav"
 
 
-def build_lines(engine: str, rows: list[tuple[str, str]], out_wavs: Path, speaker: str, cfg: dict) -> list[str]:
+def lang_code(engine: str, cfg: dict, language: str | None) -> str:
+    """학습 목록에 넣을 언어 코드. --language를 안 주면 config.toml 값."""
+    return LANG_CODES[engine][language] if language else cfg["engines"][engine]["language"]
+
+
+def build_lines(items: list[Item], out_wavs: Path, speaker: str, lang: str) -> list[str]:
     """엔진 학습 목록의 줄들. 두 엔진 모두 '경로|화자|언어|문장' 형식이다."""
-    lang = cfg["engines"][engine]["language"]
-    return [f"{(out_wavs / out_wav_name(name)).resolve()}|{speaker}|{lang}|{text}" for name, text in rows]
+    return [f"{(out_wavs / it.out_name).resolve()}|{speaker}|{lang}|{it.text}" for it in items]
 
 
-def build(engine: str, rows: list[tuple[str, str]], ds: Dataset, cfg: dict, ffmpeg: str, work: Path | None) -> Path:
+def build(engine: str, items: list[Item], ds: Dataset, cfg: dict, ffmpeg: str, work: Path | None,
+          language: str | None) -> Path:
     out_dir = output_dir(cfg, engine, ds.speaker, work)
     out_wavs = out_dir / "wavs"
     sample_rate = cfg["engines"][engine]["sample_rate"]
-    for name, _ in rows:
-        convert(ds.wav_dir / name, out_wavs / out_wav_name(name), sample_rate, ffmpeg)
+    for it in items:
+        convert(it.src, out_wavs / it.out_name, sample_rate, ffmpeg, it.start, it.end)
     list_path = out_dir / LIST_NAMES[engine]
-    list_path.write_text("\n".join(build_lines(engine, rows, out_wavs, ds.speaker, cfg)) + "\n", encoding="utf-8")
-    print(f"[{engine}] {len(rows)}개, {sample_rate}Hz → {list_path}")
+    lang = lang_code(engine, cfg, language)
+    list_path.write_text("\n".join(build_lines(items, out_wavs, ds.speaker, lang)) + "\n", encoding="utf-8")
+    print(f"[{engine}] {len(items)}개, {sample_rate}Hz, 언어 {lang} → {list_path}")
     return list_path
+
+
+def make_items(rows: list[tuple[str, str]], ds: Dataset, lang: str, ffmpeg: str, as_json: bool,
+               min_total: float) -> list[Item]:
+    """녹음마다 학습 목록 항목을 만든다. 긴 녹음은 스크립트에 맞춰 조각으로 나누고, 맞지 않는 조각은 뺀다."""
+    items: list[Item] = []
+    warnings: list[str] = []
+    for name, text in rows:
+        src = ds.wav_dir / name
+        stem = Path(name).stem
+        _, _, sec = audio_info(src)
+        if sec <= MAX_SEC:
+            items.append(Item(src, out_wav_name(name), split_long.plain_text(text)))
+            continue
+        progress(as_json, "split", label=f"긴 녹음 나누기 ({name})")
+        print(f"\n[나누기] {name} ({sec:.1f}초, 언어 {lang})")
+        try:
+            clips = split_long.plan(src, text, lang, ffmpeg)
+        except split_long.ScriptError as e:
+            fail(f"{name}: {e}")
+        n = 0
+        for c in clips:
+            mark = "○" if c.ok else "×"
+            where = f"{c.start:6.2f}~{c.end:6.2f}초" if c.end else "  (정렬 안 됨)  "
+            sim = f" 일치 {c.sim:.0%}" if c.sim is not None else ""
+            print(f"  {mark} {where}{sim} | {c.text}" + (f"\n      받아쓰기: {c.asr}" if c.asr else "")
+                  + (f"\n      → 뺌: {c.reason}" if not c.ok else ""))
+            if c.ok:
+                n += 1
+                items.append(Item(src, f"{stem}_{n:02d}.wav", c.text, c.start, c.end))
+        bad = [c for c in clips if not c.ok]
+        if bad:
+            lost = sum(c.seconds for c in bad if c.end)
+            warnings.append(f"{name}: {len(bad)}조각 뺌 (약 {lost:.0f}초, 스크립트와 실제 말이 다른 곳). "
+                            "스크립트를 실제 말대로 고치면 더 많이 쓸 수 있음")
+        print(f"  → {len(clips)}조각 중 {n}개 사용")
+        progress(as_json, "split", label=f"긴 녹음 나누기 ({name}: {n}조각 사용, {len(bad)}개 뺌)",
+                 warnings=warnings[-1:] if bad else [])
+    total = sum((it.end - it.start) if it.start is not None else audio_info(it.src)[2] for it in items)
+    if not items or total < min_total:
+        fail(f"나눈 뒤 학습에 쓸 녹음이 너무 적습니다: 합계 {total:.1f}초 (최소 {min_total:.0f}초). "
+             "스크립트가 실제 말과 맞는지 확인하세요")
+    return items
 
 
 def main() -> None:
@@ -185,6 +263,7 @@ def main() -> None:
     ap.add_argument("--data", help="metadata.csv와 wavs/가 든 폴더 (서버용, --voice 대신)")
     ap.add_argument("--speaker", help="--data를 쓸 때 화자 이름 (기본: 폴더 이름)")
     ap.add_argument("--work", help="정리 결과를 둘 폴더 (기본: config.toml의 output)")
+    ap.add_argument("--language", choices=LANGUAGES, help="녹음 언어 (기본: config.toml의 엔진별 language)")
     ap.add_argument("--min-total", type=float, default=0, help="녹음 합계가 이 초보다 적으면 실패")
     ap.add_argument("--progress", choices=["text", "json"], default="text", help="json: 서버 워커용 진행 줄 출력")
     ap.add_argument("--engine", choices=ENGINES, help="한 엔진만 (기본: 둘 다)")
@@ -204,9 +283,12 @@ def main() -> None:
     ffmpeg = find_exe("ffmpeg")
     if not ffmpeg:
         fail("ffmpeg가 없습니다. 설치하거나 ffmpeg(.exe)를 tts-train 폴더에 두세요")
+    # 나누기는 엔진과 상관없이 한 번만 (정렬·받아쓰기가 오래 걸림). 언어는 ko/ja/en 기준
+    split_lang = args.language or cfg["engines"]["gptsovits"]["language"]
+    items = make_items(rows, ds, split_lang, ffmpeg, as_json, args.min_total)
     for engine in [args.engine] if args.engine else ENGINES:
         progress(as_json, "convert", engine=engine)
-        build(engine, rows, ds, cfg, ffmpeg, work)
+        build(engine, items, ds, cfg, ffmpeg, work, args.language)
 
 
 if __name__ == "__main__":

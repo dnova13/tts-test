@@ -42,6 +42,7 @@ current: dict = {"job": None, "engine": None}
 class SpeakIn(BaseModel):
     job_id: str
     text: str
+    lang: str | None = None  # 읽을 글의 언어 (api가 확인해서 넘긴다). 없으면 모델 언어
 
 
 def log(msg: str) -> None:
@@ -109,14 +110,16 @@ def speak(req: SpeakIn) -> Response:
     text = " ".join(req.text.split())
     if not text or len(text) > settings.PREVIEW_MAX_CHARS:
         raise HTTPException(400, f"문장은 1~{settings.PREVIEW_MAX_CHARS}자")
+    if req.lang is not None and req.lang not in settings.LANGUAGES:
+        raise HTTPException(400, "지원하지 않는 언어입니다")
     if not lock.acquire(timeout=120):
         raise HTTPException(503, "다른 들어보기를 처리 중입니다. 잠시 뒤에 다시 하세요")
     try:
         eng = engine_for(job_id)
         started = time.time()
-        audio = eng.speak(text)
+        audio = eng.speak(text, req.lang)
         took = time.time() - started
-        log(f"읽음 {job_id} {len(text)}자 → {audio.seconds:.1f}초 소리, {took:.1f}초 걸림")
+        log(f"읽음 {job_id} {req.lang or '-'} {len(text)}자 → {audio.seconds:.1f}초 소리, {took:.1f}초 걸림")
         return Response(to_wav(audio), media_type="audio/wav",
                         headers={"X-Audio-Seconds": f"{audio.seconds:.2f}", "X-Took-Seconds": f"{took:.2f}"})
     except HTTPException:

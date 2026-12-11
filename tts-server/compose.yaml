@@ -15,6 +15,9 @@ x-common: &common
       required: false
   environment:
     TTS_PREVIEW_URL: http://preview:8100
+    # 긴 녹음 나누기가 처음 한 번 받는 모델 (정렬 약 1.2GB, 받아쓰기 약 1.6GB). 데이터 폴더에 두어 다시 받지 않게
+    TORCH_HOME: /data/cache/torch
+    HF_HOME: /data/cache/hf
   volumes:
     - ${TTS_DATA_DIR:-/srv/tts/data}:/data
   restart: unless-stopped

@@ -17,8 +17,14 @@
   .tabs label { display: inline-block; margin-right: 16px; }
   table { width: 100%; border-collapse: collapse; margin-top: 8px; }
   th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  .rows td input { width: 100%; box-sizing: border-box; }
+  .rows td textarea { width: 100%; box-sizing: border-box; min-height: 4.5em; resize: vertical;
+                      font: inherit; padding: 6px 8px; }
   button { padding: 6px 14px; cursor: pointer; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; margin-top: 4px; }
+  .drop.over { border-color: var(--run); background: #2f6fd61a; }
+  .rowtools { margin-top: 4px; display: flex; gap: 6px; align-items: center; }
+  .rowtools button { padding: 2px 10px; font-size: .85rem; }
+  textarea.over { outline: 2px dashed var(--run); }
   .s-queued { color: var(--muted); } .s-running { color: var(--run); font-weight: 600; }
   .s-done { color: var(--ok); font-weight: 600; } .s-failed { color: var(--bad); font-weight: 600; }
   .msg { margin-top: 8px; white-space: pre-wrap; } .msg.bad { color: var(--bad); } .msg.ok { color: var(--ok); }
@@ -32,27 +38,38 @@
 <h2>1. 녹음 올리기</h2>
 <section>
   <div class="tabs">
-    <label><input type="radio" name="mode" value="zip" checked> zip 하나</label>
-    <label><input type="radio" name="mode" value="files"> 소리 파일 + 문장</label>
+    <label><input type="radio" name="mode" value="files" checked> 소리 파일 + 문장</label>
+    <label><input type="radio" name="mode" value="zip"> zip 하나</label>
   </div>
 
   <label for="name">이름 <span class="muted">(목록에 보일 이름, 비우면 자동)</span></label>
   <input id="name" type="text" maxlength="60">
 
-  <div id="zipBox">
-    <label for="zip">zip 파일</label>
-    <input id="zip" type="file" accept=".zip">
+  <label>녹음 언어 <span class="muted">(녹음과 문장이 모두 이 언어여야 합니다)</span></label>
+  <div class="tabs" id="langBox"></div>
+
+  <div id="zipBox" hidden>
+    <label>zip 파일</label>
+    <div class="drop" id="zipDrop">zip 파일을 여기로 끌어다 놓거나 <button type="button" id="zipPick">파일 고르기</button>
+      <div class="muted" id="zipName">선택한 파일 없음</div></div>
+    <input id="zip" type="file" accept=".zip" hidden>
     <div class="muted">zip 안: <code>metadata.csv</code> (한 줄에 <code>파일이름|문장</code>) + <code>wavs/</code> 폴더의 소리 파일</div>
   </div>
 
-  <div id="filesBox" hidden>
-    <label for="files">소리 파일 (여러 개 선택)</label>
-    <input id="files" type="file" multiple accept=".wav,.m4a,.mp3,.flac,.ogg">
-    <table class="rows"><thead><tr><th style="width:35%">파일</th><th>이 파일에서 말한 문장</th></tr></thead>
+  <div id="filesBox">
+    <label>소리 파일과 스크립트</label>
+    <div class="drop" id="fileDrop">소리 파일·텍스트(.txt) 파일을 여기로 끌어다 놓거나 <button type="button" id="filePick">파일 고르기</button>
+      <div class="muted">텍스트 파일 이름을 소리 파일과 같게 하면 (<code>동생쇼.mp3</code> + <code>동생쇼.txt</code>) 그 파일의 문장 칸에 자동으로 들어갑니다</div></div>
+    <input id="files" type="file" multiple accept=".wav,.m4a,.mp3,.flac,.ogg,.txt" hidden>
+    <table class="rows"><thead><tr><th style="width:30%">파일</th><th>이 파일에서 말한 문장 (직접 입력 또는 텍스트 파일)</th></tr></thead>
       <tbody id="rows"></tbody></table>
+    <div class="msg" id="fileMsg"></div>
   </div>
 
-  <p class="muted">파일 하나는 1~15초, 합계 1분 이상이 좋습니다. 잡음·배경음 없이 한 사람만.</p>
+  <p class="muted">합계 1분 이상이 좋습니다. 잡음·배경음 없이 한 사람만.<br>
+    15초가 넘는 녹음은 스크립트에 맞춰 자동으로 나눕니다 (하나에 20분까지). 스크립트와 실제 말이 다른 부분은 학습에서 뺍니다.<br>
+    문장 앞에 시각을 적으면 더 정확합니다: <code>[00:05] 문장</code>, <code>[00:05 ~ 00:10] 문장</code>, <code>[01:02:03] 문장</code>.
+    <code>( )</code> 안은 메모로 보고 뺍니다.</p>
   <button id="send">올리고 학습 시작</button>
   <div id="sendMsg" class="msg"></div>
 </section>
@@ -60,7 +77,7 @@
 <h2>2. 작업 목록</h2>
 <section>
   <div class="muted" id="listMsg">불러오는 중...</div>
-  <table><thead><tr><th>이름</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
+  <table><thead><tr><th>이름</th><th>언어</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
     <tbody id="jobs"></tbody></table>
   <pre id="logBox" hidden></pre>
 </section>
@@ -71,8 +88,10 @@
     녹음에 없던 문장으로 들어보면 과적합(소리가 늘어지거나 뭉개짐)을 알 수 있습니다.</div>
   <label for="pvJob">모델</label>
   <select id="pvJob"></select>
+  <label for="pvLang">읽을 언어 <span class="muted">(학습한 언어와 달라도 됩니다. 목소리는 같고 억양은 덜 자연스러움)</span></label>
+  <select id="pvLang"></select>
   <label for="pvText">문장 <span class="muted" id="pvCount"></span></label>
-  <input id="pvText" type="text" maxlength="200" value="안녕하세요. 오늘은 날씨가 맑고 바람이 시원하네요.">
+  <input id="pvText" type="text" maxlength="200">
   <div style="margin-top:10px"><button id="pvGo">들어보기</button>
     <span class="muted">처음 한 번은 모델을 불러오느라 10~30초 걸립니다</span></div>
   <div class="msg" id="pvMsg"></div>
@@ -81,6 +100,35 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+
+// 언어별 들어보기 예문 (빈칸이거나 예문 그대로일 때만 바꾼다)
+const SAMPLES = {
+  ko: "안녕하세요. 오늘은 날씨가 맑고 바람이 시원하네요.",
+  ja: "こんにちは。今日は天気が良くて、風が気持ちいいですね。",
+  en: "Hello. The weather is clear today, and the breeze feels nice.",
+};
+let LANGS = [];  // [{code, name}] 서버가 정한 순서 (한국어, 일본어, 영어)
+const langName = (code) => (LANGS.find((l) => l.code === code) || {}).name || code;
+
+async function loadLanguages() {
+  LANGS = await (await api("/languages")).json();
+  const box = $("langBox"), sel = $("pvLang");
+  LANGS.forEach((l, i) => {
+    const label = document.createElement("label"), input = document.createElement("input");
+    input.type = "radio"; input.name = "lang"; input.value = l.code; input.checked = i === 0;
+    label.append(input, " " + l.name); box.appendChild(label);
+    const o = document.createElement("option"); o.value = l.code; o.textContent = l.name; sel.appendChild(o);
+  });
+}
+
+let pvLangNow = null;  // 바로 전 읽을 언어 (select의 change 때는 이미 새 값이라 따로 기억한다)
+function setPreviewLang(code) {
+  const text = $("pvText");
+  $("pvLang").value = code;
+  if (!text.value.trim() || text.value === SAMPLES[pvLangNow]) text.value = SAMPLES[code] || "";
+  pvLangNow = code;
+  $("pvCount").textContent = `${text.value.length}/200`;
+}
 
 function api(path, opts = {}) {
   return fetch(path, opts).then(async (r) => {
@@ -99,37 +147,111 @@ document.querySelectorAll("input[name=mode]").forEach((el) => el.addEventListene
   $("zipBox").hidden = !zip; $("filesBox").hidden = zip;
 }));
 
-// 파일을 고르면 파일마다 문장 칸을 만든다
-$("files").addEventListener("change", () => {
-  const body = $("rows"); body.innerHTML = "";
-  for (const f of $("files").files) {
-    const tr = document.createElement("tr");
-    const name = document.createElement("td"); name.textContent = f.name;
-    const td = document.createElement("td"); const input = document.createElement("input");
-    input.type = "text"; input.placeholder = "말한 문장 그대로"; td.appendChild(input);
-    tr.append(name, td); body.appendChild(tr);
+// ---------- 소리 파일 + 스크립트 (고르기·끌어다 놓기·텍스트 파일) ----------
+const AUDIO_EXT = /\.(wav|m4a|mp3|flac|ogg)$/i, TEXT_EXT = /\.txt$/i;
+const items = [];  // [{file, text}] 올릴 소리 파일과 그 문장 (화면을 다시 그려도 입력한 문장이 남게)
+const stem = (name) => name.replace(/\.[^.]+$/, "");
+
+async function readText(file) {
+  // UTF-8(BOM 포함)로 읽고, 깨지면 옛 윈도우 메모장 형식(EUC-KR)으로 다시 읽는다
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+  catch (_) { return new TextDecoder("euc-kr").decode(buf); }
+}
+
+async function addFiles(list) {
+  const files = [...list], notes = [];
+  for (const f of files.filter((f) => AUDIO_EXT.test(f.name))) {
+    if (items.some((it) => it.file.name === f.name)) { notes.push(`이미 있음: ${f.name}`); continue; }
+    items.push({ file: f, text: "" });
   }
-});
+  for (const t of files.filter((f) => TEXT_EXT.test(f.name))) {
+    // 이름이 같은 소리 파일 → 문장이 빈 소리 파일이 하나뿐이면 그것
+    let it = items.find((x) => stem(x.file.name) === stem(t.name));
+    const empty = items.filter((x) => !x.text.trim());
+    if (!it && empty.length === 1) it = empty[0];
+    if (!it) { notes.push(`어느 소리 파일의 문장인지 모릅니다: ${t.name} (소리 파일과 이름을 같게 하거나, 문장 칸에 직접 끌어다 놓으세요)`); continue; }
+    it.text = (await readText(t)).trim();
+  }
+  for (const f of files.filter((f) => !AUDIO_EXT.test(f.name) && !TEXT_EXT.test(f.name))) notes.push(`쓸 수 없는 파일: ${f.name}`);
+  $("fileMsg").className = notes.length ? "msg bad" : "msg"; $("fileMsg").textContent = notes.join("\n");
+  renderRows();
+}
+
+function renderRows() {
+  const body = $("rows"); body.innerHTML = "";
+  items.forEach((it, i) => {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "빼기";
+    remove.addEventListener("click", () => { items.splice(i, 1); $("fileMsg").textContent = ""; renderRows(); });
+    const size = document.createElement("div"); size.className = "muted"; size.textContent = `${(it.file.size / 1e6).toFixed(1)}MB`;
+    name.append(it.file.name, size, remove);
+    const td = document.createElement("td");
+    const area = document.createElement("textarea"); area.rows = 4; area.value = it.text;
+    area.placeholder = "말한 문장 그대로. 긴 녹음이면 [00:00 ~ 00:04] 첫 문장 / [00:05] 다음 문장 …처럼 시각을 적으면 더 정확합니다";
+    area.addEventListener("input", () => { it.text = area.value; });
+    // 문장 칸에 텍스트 파일을 끌어다 놓으면 그 내용으로 채운다
+    area.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); area.classList.add("over"); });
+    area.addEventListener("dragleave", () => area.classList.remove("over"));
+    area.addEventListener("drop", async (e) => {
+      e.preventDefault(); e.stopPropagation(); area.classList.remove("over");
+      const t = [...e.dataTransfer.files].find((f) => TEXT_EXT.test(f.name));
+      if (t) { it.text = area.value = (await readText(t)).trim(); }
+    });
+    const tools = document.createElement("div"); tools.className = "rowtools";
+    const pick = document.createElement("input"); pick.type = "file"; pick.accept = ".txt"; pick.hidden = true;
+    pick.addEventListener("change", async () => { if (pick.files[0]) it.text = area.value = (await readText(pick.files[0])).trim(); });
+    const load = document.createElement("button"); load.type = "button"; load.textContent = "텍스트 파일 불러오기";
+    load.addEventListener("click", () => pick.click());
+    tools.append(load, pick);
+    td.append(area, tools); tr.append(name, td); body.appendChild(tr);
+  });
+}
+
+function dropZone(zone, onFiles) {
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); onFiles(e.dataTransfer.files); });
+}
+// 놓을 곳 밖에 떨어뜨려도 브라우저가 파일을 열어 버리지 않게
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+dropZone($("fileDrop"), addFiles);
+$("filePick").addEventListener("click", () => $("files").click());
+$("files").addEventListener("change", () => { addFiles($("files").files); $("files").value = ""; });
+
+let zipFile = null;
+function setZip(list) {
+  const f = [...list].find((x) => /\.zip$/i.test(x.name));
+  zipFile = f || zipFile;
+  $("zipName").textContent = zipFile ? `${zipFile.name} (${(zipFile.size / 1e6).toFixed(1)}MB)` : "zip 파일이 아닙니다";
+}
+dropZone($("zipDrop"), setZip);
+$("zipPick").addEventListener("click", () => $("zip").click());
+$("zip").addEventListener("change", () => setZip($("zip").files));
 
 $("send").addEventListener("click", async () => {
   const msg = $("sendMsg"); msg.className = "msg"; msg.textContent = "올리는 중... (검사까지 잠시 걸립니다)";
   const form = new FormData();
   form.append("name", $("name").value.trim());
+  form.append("language", document.querySelector("input[name=lang]:checked").value);
   if (document.querySelector("input[name=mode]:checked").value === "zip") {
-    if (!$("zip").files.length) { msg.className = "msg bad"; msg.textContent = "zip 파일을 고르세요"; return; }
-    form.append("archive", $("zip").files[0]);
+    if (!zipFile) { msg.className = "msg bad"; msg.textContent = "zip 파일을 고르세요"; return; }
+    form.append("archive", zipFile);
   } else {
-    const files = $("files").files; const texts = [...$("rows").querySelectorAll("input")].map((i) => i.value.trim());
-    if (!files.length) { msg.className = "msg bad"; msg.textContent = "소리 파일을 고르세요"; return; }
-    if (texts.some((t) => !t)) { msg.className = "msg bad"; msg.textContent = "모든 파일에 문장을 적으세요"; return; }
-    for (const f of files) form.append("files", f);
-    for (const t of texts) form.append("texts", t);
+    if (!items.length) { msg.className = "msg bad"; msg.textContent = "소리 파일을 고르세요"; return; }
+    const missing = items.filter((it) => !it.text.trim()).map((it) => it.file.name);
+    if (missing.length) { msg.className = "msg bad"; msg.textContent = "문장이 없는 파일: " + missing.join(", "); return; }
+    for (const it of items) form.append("files", it.file);
+    for (const it of items) form.append("texts", it.text.trim());
   }
   $("send").disabled = true;
   try {
     const job = await (await api("/jobs", { method: "POST", body: form })).json();
     msg.className = "msg ok";
-    msg.textContent = `등록했습니다: ${job.name} (${job.clips}개, ${job.seconds}초)` +
+    msg.textContent = `등록했습니다: ${job.name} (${job.language_ko}, ${job.clips}개, ${job.seconds}초)` +
       (job.warnings.length ? "\n주의: " + job.warnings.join(", ") : "");
     refresh();
   } catch (e) {
@@ -184,9 +306,13 @@ async function refresh() {
     const body = $("jobs"); body.innerHTML = "";
     for (const j of jobs) {
       const tr = document.createElement("tr");
-      const cells = [j.name, statusText(j), `${j.clips}개 · ${j.seconds}초`, when(j.created)].map((t) => {
+      const cells = [j.name, j.language_ko, statusText(j), `${j.clips}개 · ${j.seconds}초`, when(j.created)].map((t) => {
         const td = document.createElement("td"); td.textContent = t; return td; });
-      cells[1].className = "s-" + j.status;
+      cells[2].className = "s-" + j.status;
+      if (j.warnings.length && j.status !== "queued") {  // 나누기에서 뺀 조각 등
+        const w = document.createElement("div"); w.className = "muted"; w.textContent = "주의: " + j.warnings.join(" / ");
+        cells[2].appendChild(w);
+      }
       const act = document.createElement("td");
       if (j.download) act.appendChild(button("받기", () => download(j)));
       if (j.status === "failed" || j.status === "running") act.appendChild(button("기록", () => showLog(j)));
@@ -203,36 +329,46 @@ function fillPreviewJobs(jobs) {
   if (sel.dataset.key === key) return;
   const keep = sel.value; sel.innerHTML = ""; sel.dataset.key = key;
   for (const j of done) {
-    const o = document.createElement("option"); o.value = j.id;
-    o.textContent = `${j.name} (${when(j.created)})`; sel.appendChild(o);
+    const o = document.createElement("option"); o.value = j.id; o.dataset.lang = j.language;
+    o.textContent = `${j.name} · ${j.language_ko} (${when(j.created)})`; sel.appendChild(o);
   }
   if (!done.length) { const o = document.createElement("option"); o.textContent = "완료된 모델이 없습니다"; o.value = ""; sel.appendChild(o); }
   if (done.some((j) => j.id === keep)) sel.value = keep;
   $("pvGo").disabled = !done.length;
+  if (sel.value !== keep && done.length) setPreviewLang(sel.selectedOptions[0].dataset.lang);
 }
+
+// 모델을 바꾸면 읽을 언어를 그 모델의 학습 언어로 맞춘다
+$("pvJob").addEventListener("change", () => {
+  const o = $("pvJob").selectedOptions[0];
+  if (o && o.dataset.lang) setPreviewLang(o.dataset.lang);
+});
+$("pvLang").addEventListener("change", () => setPreviewLang($("pvLang").value));
 
 $("pvText").addEventListener("input", () => { $("pvCount").textContent = `${$("pvText").value.length}/200`; });
 $("pvGo").addEventListener("click", async () => {
   const id = $("pvJob").value, text = $("pvText").value.trim(), msg = $("pvMsg"), go = $("pvGo");
+  const lang = $("pvLang").value;
   if (!id) return;
   if (!text) { msg.className = "msg bad"; msg.textContent = "문장을 넣으세요"; return; }
   go.disabled = true; msg.className = "msg"; msg.textContent = "읽는 중...";
   const started = performance.now();
   try {
     const r = await api(`/jobs/${id}/speak`, { method: "POST", headers: { "Content-Type": "application/json" },
-                                               body: JSON.stringify({ text }) });
+                                               body: JSON.stringify({ text, lang }) });
     const audio = $("pvAudio"), old = audio.src;
     audio.src = URL.createObjectURL(await r.blob()); audio.hidden = false; audio.play();
     if (old) URL.revokeObjectURL(old);
     const secs = r.headers.get("X-Audio-Seconds"), took = r.headers.get("X-Took-Seconds");
     const wait = ((performance.now() - started) / 1000).toFixed(1);
     msg.className = "msg ok";
-    msg.textContent = `소리 ${secs}초 · 읽기 ${took}초 · 기다린 시간 ${wait}초`;
+    msg.textContent = `${langName(lang)} · 소리 ${secs}초 · 읽기 ${took}초 · 기다린 시간 ${wait}초`;
   } catch (e) { msg.className = "msg bad"; msg.textContent = "실패: " + e.message; }
   finally { go.disabled = false; }
 });
 
-refresh();
+loadLanguages().catch((e) => { $("sendMsg").className = "msg bad"; $("sendMsg").textContent = "언어 목록을 못 불러왔습니다: " + e.message; })
+  .finally(() => { setPreviewLang("ko"); refresh(); });
 setInterval(refresh, 3000);  // 몇 초마다 상태를 다시 묻는다 (화면을 다시 열어도 이어서 보임)
 </script>
 </body>
