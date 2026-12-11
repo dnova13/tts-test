@@ -148,6 +148,15 @@ def is_cancel_requested(job_id: str) -> bool:
         return bool(row and row["cancel"])
 
 
+def recent_done(limit: int = 5) -> list[dict]:
+    """최근 완료 작업의 학습 시간과 녹음 길이 (예상 시간 계산용, 모든 사용자 것)."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT started, finished, seconds FROM jobs WHERE status IN ('done','expired') AND started IS NOT NULL"
+            " AND finished IS NOT NULL AND seconds > 0 ORDER BY finished DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+
 def expired_before(cutoff: float) -> list[str]:
     with connect() as con:
         rows = con.execute("SELECT id FROM jobs WHERE status='done' AND finished < ?", (cutoff,)).fetchall()

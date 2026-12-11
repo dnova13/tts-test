@@ -116,6 +116,8 @@
   - rich 막대는 파이프로 내보내면 끝에만 찍는다 → GPT 단계에 `FORCE_COLOR=1`을 주고 색 코드는 지운다.
   - tqdm은 줄바꿈 없이 `\r`로만 갱신해서 `@progress`가 그 줄 끝에 붙는다 → 진행 줄 앞에 줄바꿈을 넣는다 (워커는 줄 맨 앞의 `@progress`만 읽음).
   - 전체 %는 단계별 구간(worker.py `STEP_RANGES`, RTX 5070 기록 바탕)으로 추정. 맥 CPU에서는 남은 시간이 실제보다 짧게 나온다.
+- 도커 공유 메모리: 기본 64MB라 SoVITS 학습에서 `unable to allocate shared memory(shm)` 오류가 났다 (리눅스 서버, 2026-12-11. 맥 Docker Desktop은 안 남). 학습 데이터 보조 프로세스(SoVITS 4개, GPT 최대 12개 × 미리 읽기 16묶음)가 shm으로 데이터를 넘긴다 → worker `shm_size: 2gb`, preview `1gb`.
+- RTX 2060 서버 속도 (동생쇼 5조각, batch 4, 반정밀도): SoVITS 반복 1회 약 20초 (초당 1.3~1.5묶음, 25묶음).
 - 시험 입구 nginx는 `allow.conf`(허용 IP)가 없으면 `deploy.py`가 띄우지 않는다. 서버에 인증이 없기 때문이다.
 - 맥 CPU에서 확인 (2026-12-10): 업로드(zip, 파일+문장) → 검사 → 대기열 순서 → 학습 → zip → 받기. 나쁜 zip(`../`, metadata 없음) 거절.
 

@@ -42,17 +42,34 @@ def public(job: dict) -> dict:
         "clips": job["clips"], "seconds": job["seconds"], "ahead": job["ahead"],
         "language": job["language"], "language_ko": settings.LANGUAGES.get(job["language"], job["language"]),
         "percent": job["percent"], "eta_sec": eta(job),
+        "estimate_sec": int(estimate_total(job["seconds"])) if job["status"] == "queued" else None,
+        "wait_sec": None,
         "cancel_requested": bool(job["cancel"]),
         "created": job["created"], "started": job["started"], "finished": job["finished"],
         "download": job["status"] == "done",
     }
 
 
+# 이 서버에 완료 기록이 없을 때 쓰는 값: 윈도우 RTX 5070 (녹음 57.7초 → 약 4분, 기본 학습 횟수)
+FALLBACK_BASE_SEC, FALLBACK_PER_AUDIO_SEC = 60.0, 3.2
+
+
+def estimate_total(seconds: float) -> float:
+    """작업 하나의 예상 학습 시간 (초). 최근 완료 작업들의 '녹음 1초당 학습 시간' 중앙값으로 계산한다."""
+    ratios = sorted((r["finished"] - r["started"]) / r["seconds"] for r in db.recent_done())
+    if ratios:
+        return ratios[len(ratios) // 2] * seconds
+    return FALLBACK_BASE_SEC + FALLBACK_PER_AUDIO_SEC * seconds
+
+
 def eta(job: dict) -> int | None:
-    """남은 시간 대략값 (초). 지금까지 걸린 시간과 진행률로 계산한다. 앞 단계는 진행률이 고르지 않아 20% 넘어서부터."""
-    if job["status"] != "running" or not job["started"] or job["percent"] < 20:
+    """학습 중인 작업의 남은 시간 대략값 (초).
+    20% 전에는 예상 학습 시간에서 지난 시간을 빼고, 그 뒤에는 진행률로 계산한다 (앞 단계는 진행률이 고르지 않음)."""
+    if job["status"] != "running" or not job["started"]:
         return None
     elapsed = time.time() - job["started"]
+    if job["percent"] < 20:
+        return int(max(60.0, estimate_total(job["seconds"]) - elapsed))  # 예상보다 오래 걸려도 '곧'으로 둔다
     return int(elapsed * (100 - job["percent"]) / job["percent"])
 
 
@@ -119,7 +136,16 @@ def create_job(
 
 @app.get("/jobs")
 def list_jobs() -> list[dict]:
-    return [public(j) for j in db.list_jobs()]
+    jobs = [public(j) for j in db.list_jobs()]
+    # 대기 작업의 시작까지 남은 시간: 먼저 올라온 순서대로 (학습 중 남은 시간 + 앞 대기 작업들의 예상 시간)
+    wait = 0
+    for j in sorted(jobs, key=lambda x: x["created"]):
+        if j["status"] == "running":
+            wait += j["eta_sec"] or 0
+        elif j["status"] == "queued":
+            j["wait_sec"] = wait
+            wait += j["estimate_sec"] or 0
+    return jobs
 
 
 def must_get(job_id: str) -> dict:

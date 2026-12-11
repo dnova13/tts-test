@@ -38,6 +38,9 @@ services:
   worker:
     <<: *common
     command: ["python", "worker.py"]
+    # 학습 데이터 보조 프로세스가 공유 메모리로 데이터를 넘긴다. 도커 기본 64MB로는 모자라 shm 오류가 난다
+    # (쓴 만큼만 RAM을 쓰는 상한값. 서버 RAM이 8GB면 1gb로)
+    shm_size: "2gb"
     depends_on: [api]          # 이미지를 api 쪽에서 빌드하므로 그 뒤에
     volumes:
       - ${TTS_DATA_DIR:-/srv/tts/data}:/data
@@ -56,6 +59,7 @@ services:
   preview:
     <<: *common
     command: ["uvicorn", "preview:app", "--host", "0.0.0.0", "--port", "8100"]
+    shm_size: "1gb"
     depends_on: [api]
     volumes:
       - ${TTS_DATA_DIR:-/srv/tts/data}:/data

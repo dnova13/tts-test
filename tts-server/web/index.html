@@ -283,12 +283,15 @@ function when(t) {
 
 function remain(sec) {
   if (sec < 60) return "1분 이내";
-  const m = Math.round(sec / 60);
-  return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
+  const m = Math.round(sec / 60);  // "약"은 여기서 붙인다 ("약 1분 이내"가 되지 않게)
+  return m < 60 ? `약 ${m}분` : `약 ${Math.floor(m / 60)}시간 ${m % 60}분`;
 }
 
 function statusText(j) {
-  if (j.status === "queued") return j.ahead ? `대기 (앞에 ${j.ahead}개)` : "대기 (곧 시작)";
+  if (j.status === "queued") {
+    const est = j.estimate_sec != null ? ` · 예상 ${remain(j.estimate_sec)}` : "";
+    return (j.ahead ? `대기 (앞에 ${j.ahead}개, 시작까지 ${remain(j.wait_sec || 0)})` : "대기 (곧 시작)") + est;
+  }
   if (j.status === "running") return j.cancel_requested ? "취소하는 중..." : `학습 중 · ${j.detail || "준비"}`;
   if (j.status === "failed") return `실패: ${j.error}`;
   if (j.status === "done") return j.detail || "완료";
@@ -337,7 +340,7 @@ async function refresh() {
         const bar = document.createElement("div"); bar.className = "bar";
         const fill = document.createElement("div"); fill.style.width = `${j.percent}%`; bar.appendChild(fill);
         const t = document.createElement("span"); t.className = "barText";
-        t.textContent = `${Math.floor(j.percent)}%` + (j.eta_sec != null ? ` · 약 ${remain(j.eta_sec)} 남음` : "");
+        t.textContent = `${Math.floor(j.percent)}%` + (j.eta_sec != null ? ` · ${remain(j.eta_sec)} 남음` : "");
         prog.append(bar, t); cells[2].appendChild(prog);
       }
       if (j.warnings.length && j.status !== "queued") {  // 나누기에서 뺀 조각 등: 한 줄로, 마우스를 올리면 전체
