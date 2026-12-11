@@ -26,10 +26,19 @@
   .rowtools button { padding: 2px 10px; font-size: .85rem; }
   textarea.over { outline: 2px dashed var(--run); }
   .s-queued { color: var(--muted); } .s-running { color: var(--run); font-weight: 600; }
-  #jobs td:nth-child(2), #jobs td:nth-child(4), #jobs td:nth-child(5) { white-space: nowrap; }
-  .bar { height: 8px; border-radius: 4px; background: var(--line); margin-top: 4px; overflow: hidden; }
+  /* 작업 목록: 칸 너비를 고정해서 이름·버튼이 꺾이지 않게, 긴 문구는 한 줄로 줄인다 */
+  #jobTable { table-layout: fixed; }
+  #jobTable td { vertical-align: middle; }
+  #jobTable td:nth-child(1) { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #jobTable td:nth-child(2), #jobTable td:nth-child(4), #jobTable td:nth-child(5) { white-space: nowrap; font-size: .9rem; }
+  #jobTable td:nth-child(6) { white-space: nowrap; text-align: right; }
+  #jobTable td:nth-child(6) button { padding: 3px 10px; font-size: .85rem; margin-left: 4px; }
+  .prog { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 400; }
+  .bar { flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
   .bar > div { height: 100%; background: var(--run); transition: width .5s; }
-  .barText { font-size: .85rem; font-weight: 400; }
+  .barText { font-size: .85rem; white-space: nowrap; color: var(--muted); }
+  .warn { margin-top: 4px; font-size: .8rem; font-weight: 400; color: #c98a1a;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
   .s-done { color: var(--ok); font-weight: 600; } .s-failed { color: var(--bad); font-weight: 600; }
   .msg { margin-top: 8px; white-space: pre-wrap; } .msg.bad { color: var(--bad); } .msg.ok { color: var(--ok); }
   pre { max-height: 300px; overflow: auto; font-size: .8rem; background: #8881; padding: 8px; }
@@ -81,7 +90,9 @@
 <h2>2. 작업 목록</h2>
 <section>
   <div class="muted" id="listMsg">불러오는 중...</div>
-  <table><thead><tr><th>이름</th><th>언어</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
+  <table id="jobTable"><colgroup><col style="width:18%"><col style="width:8%"><col><col style="width:11%">
+    <col style="width:12%"><col style="width:14%"></colgroup>
+    <thead><tr><th>이름</th><th>언어</th><th>상태</th><th>녹음</th><th>올린 시각</th><th></th></tr></thead>
     <tbody id="jobs"></tbody></table>
   <pre id="logBox" hidden></pre>
 </section>
@@ -266,7 +277,8 @@ $("send").addEventListener("click", async () => {
 function when(t) {
   if (!t) return "";
   const d = new Date(t * 1000);
-  return d.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}.${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 function remain(sec) {
@@ -318,16 +330,19 @@ async function refresh() {
       const tr = document.createElement("tr");
       const cells = [j.name, j.language_ko, statusText(j), `${j.clips}개 · ${j.seconds}초`, when(j.created)].map((t) => {
         const td = document.createElement("td"); td.textContent = t; return td; });
+      cells[0].title = j.name;
       cells[2].className = "s-" + j.status;
-      if (j.status === "running") {  // 진행 막대: 전체 % (추정) + 남은 시간
+      if (j.status === "running") {  // 진행 막대 한 줄: [▓▓▓░░░] 30% · 약 6분 남음
+        const prog = document.createElement("div"); prog.className = "prog";
         const bar = document.createElement("div"); bar.className = "bar";
         const fill = document.createElement("div"); fill.style.width = `${j.percent}%`; bar.appendChild(fill);
-        const t = document.createElement("div"); t.className = "barText muted";
+        const t = document.createElement("span"); t.className = "barText";
         t.textContent = `${Math.floor(j.percent)}%` + (j.eta_sec != null ? ` · 약 ${remain(j.eta_sec)} 남음` : "");
-        cells[2].append(bar, t);
+        prog.append(bar, t); cells[2].appendChild(prog);
       }
-      if (j.warnings.length && j.status !== "queued") {  // 나누기에서 뺀 조각 등
-        const w = document.createElement("div"); w.className = "muted"; w.textContent = "주의: " + j.warnings.join(" / ");
+      if (j.warnings.length && j.status !== "queued") {  // 나누기에서 뺀 조각 등: 한 줄로, 마우스를 올리면 전체
+        const w = document.createElement("div"); w.className = "warn";
+        w.textContent = `⚠ ${j.warnings.join(" / ")}`; w.title = j.warnings.join("\n");
         cells[2].appendChild(w);
       }
       const act = document.createElement("td");
